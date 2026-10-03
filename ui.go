@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,21 +50,30 @@ type inventoryMsg struct {
 	agents []Agent
 	err    error
 }
-type inventoryTick struct{}
-type previewMsg struct {
-	pane, content string
-	err           error
-}
-type previewTick struct{}
-type gitMsg struct {
-	path,
-	info string
-}
-type switchMsg struct{ err error }
-type inputMsg struct {
-	pane, content string
-	err           error
-}
+
+type (
+	inventoryTick struct{}
+	previewMsg    struct {
+		pane, content string
+		err           error
+	}
+)
+
+type (
+	previewTick struct{}
+	gitMsg      struct {
+		path,
+		info string
+	}
+)
+
+type (
+	switchMsg struct{ err error }
+	inputMsg  struct {
+		pane, content string
+		err           error
+	}
+)
 
 func pick() error {
 	final, err := tea.NewProgram(newPicker()).Run()
@@ -90,7 +100,7 @@ func inventoryTickCmd() tea.Cmd {
 
 func captureCmd(pane string) tea.Cmd {
 	return func() tea.Msg {
-		out, err := tmux("capture-pane", "-p", "-e", "-S", "-200", "-t", pane)
+		out, err := tmuxExec("capture-pane", "-p", "-e", "-S", "-200", "-t", pane)
 		return previewMsg{pane, string(out), err}
 	}
 }
@@ -109,7 +119,7 @@ func gitCmd(path string) tea.Cmd {
 
 func switchPaneCmd(pane string) tea.Cmd {
 	return func() tea.Msg {
-		_, err := tmux("switch-client", "-t", pane)
+		_, err := tmuxExec("switch-client", "-t", pane)
 		if err == nil {
 			acknowledge(pane)
 		}
@@ -119,7 +129,7 @@ func switchPaneCmd(pane string) tea.Cmd {
 
 func killPane(pane string) tea.Cmd {
 	return func() tea.Msg {
-		_, err := tmux("kill-pane", "-t", pane)
+		_, err := tmuxExec("kill-pane", "-t", pane)
 		if err != nil {
 			return switchMsg{err}
 		}
@@ -133,23 +143,26 @@ func sendKeyCmd(pane, key string, literal bool) tea.Cmd {
 		if literal {
 			args = append(args, "-l")
 		}
-		if _, err := tmux(append(args, key)...); err != nil {
+		if _, err := tmuxExec(append(args, key)...); err != nil {
 			return inputMsg{pane: pane, err: err}
 		}
-		out, err := tmux("capture-pane", "-p", "-e", "-S", "-200", "-t", pane)
+		out, err := tmuxExec("capture-pane", "-p", "-e", "-S", "-200", "-t", pane)
 		return inputMsg{pane: pane, content: string(out), err: err}
 	}
 }
 
 func pasteCmd(pane, content string) tea.Cmd {
 	return func() tea.Msg {
-		if err := tmuxInput(content, "load-buffer", "-"); err != nil {
+		cmd := exec.Command("tmux", "load-buffer", "-")
+		cmd.Stdin = strings.NewReader(content)
+
+		if err := cmd.Run(); err != nil {
 			return inputMsg{pane: pane, err: err}
 		}
-		if _, err := tmux("paste-buffer", "-t", pane, "-p", "-d"); err != nil {
+		if _, err := tmuxExec("paste-buffer", "-t", pane, "-p", "-d"); err != nil {
 			return inputMsg{pane: pane, err: err}
 		}
-		out, err := tmux("capture-pane", "-p", "-e", "-S", "-200", "-t", pane)
+		out, err := tmuxExec("capture-pane", "-p", "-e", "-S", "-200", "-t", pane)
 		return inputMsg{pane: pane, content: string(out), err: err}
 	}
 }

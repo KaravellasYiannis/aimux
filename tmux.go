@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const commandTimeout = 2 * time.Second
+
 // Agent is the pane-local state reported by an agent hook.
 // Pane is the stable identity; the remaining fields are display metadata.
 type Agent struct {
@@ -37,30 +39,19 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func output(ctx context.Context, name string, args ...string) ([]byte, error) {
+func cmdExec(name string, args ...string) ([]byte, error) {
 	var out cappedBuffer
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout = &out // implicit call of cappedBuffer.Write()
 	err := cmd.Run()
 	return out.Bytes(), err
 }
 
-const stuckTimeout = 2
-
-func tmux(args ...string) ([]byte, error) {
-	// Every tmux call is user-facing or runs in a hook. A stuck server must not
-	// block either indefinitely.
-	ctx, cancel := context.WithTimeout(context.Background(), stuckTimeout*time.Second)
-	defer cancel()
-	return output(ctx, "tmux", args...)
-}
-
-func tmuxInput(input string, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), stuckTimeout*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "tmux", args...)
-	cmd.Stdin = strings.NewReader(input)
-	return cmd.Run()
+func tmuxExec(args ...string) ([]byte, error) {
+	return cmdExec("tmux", args...)
 }
 
 func setAgent(status string) {
@@ -70,11 +61,11 @@ func setAgent(status string) {
 	}
 	// Hook callers intentionally ignore tmux failures. Agent tools must keep
 	// running even if their pane disappears during shutdown.
-	tmux("set-option", "-po", "-t", pane, "@aimux_started", strconv.FormatInt(time.Now().UnixMilli(), 10))
-	tmux("set-option", "-p", "-t", pane, "@aimux_status", status)
+	tmuxExec("set-option", "-po", "-t", pane, "@aimux_started", strconv.FormatInt(time.Now().UnixMilli(), 10))
+	tmuxExec("set-option", "-p", "-t", pane, "@aimux_status", status)
 	if status == "done" {
 		// A result observed while its pane is already focused is not unseen.
-		focused, _ := tmux("display-message", "-p", "-t", pane, "#{&&:#{pane_active},#{&&:#{window_active},#{session_attached}}}")
+		focused, _ := tmuxExec("display-message", "-p", "-t", pane, "#{&&:#{pane_active},#{&&:#{window_active},#{session_attached}}}")
 		if strings.TrimSpace(string(focused)) == "1" {
 			acknowledge(pane)
 		}
@@ -86,8 +77,8 @@ func clearAgent() {
 	if pane == "" {
 		return
 	}
-	tmux("set-option", "-pu", "-t", pane, "@aimux_status")
-	tmux("set-option", "-pu", "-t", pane, "@aimux_started")
+	tmuxExec("set-option", "-pu", "-t", pane, "@aimux_status")
+	tmuxExec("set-option", "-pu", "-t", pane, "@aimux_started")
 }
 
 func acknowledge(pane string) {
@@ -97,9 +88,9 @@ func acknowledge(pane string) {
 	if pane == "" {
 		return
 	}
-	status, _ := tmux("show-option", "-pqv", "-t", pane, "@aimux_status")
+	status, _ := tmuxExec("show-option", "-pqv", "-t", pane, "@aimux_status")
 	if strings.TrimSpace(string(status)) == "done" {
-		tmux("set-option", "-p", "-t", pane, "@aimux_status", "idle")
+		tmuxExec("set-option", "-p", "-t", pane, "@aimux_status", "idle")
 	}
 }
 
@@ -114,7 +105,7 @@ func loadAgents() ([]Agent, error) {
 	// ponytail: pane_title is supplied by the harness; add hook metadata only if
 	// a harness stops setting useful terminal titles.
 	const format = "#{pane_id}\t#{?@aimux_status,1,-}\t#{@aimux_status}\t#{session_name}\t#{pane_title}\t#{@aimux_started}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}"
-	out, err := tmux("list-panes", "-a", "-F", format)
+	out, err := tmuxExec("list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, err
 	}
@@ -173,18 +164,16 @@ type GitInfo struct {
 func gitInfo(path string) GitInfo {
 	// The picker caches this result by path, so these commands run once per
 	// newly observed working directory rather than on every poll.
-	ctx, cancel := context.WithTimeout(context.Background(), stuckTimeout*time.Second)
-	defer cancel()
-	branch, _ := output(ctx, "git", "-C", path, "branch", "--show-current")
+	branch, _ := cmdExec("git", "-C", path, "branch", "--show-current")
 	if len(strings.TrimSpace(string(branch))) == 0 {
-		branch, _ = output(ctx, "git", "-C", path, "rev-parse", "--short", "HEAD")
+		branch, _ = cmdExec("git", "-C", path, "rev-parse", "--short", "HEAD")
 	}
 	name := strings.TrimSpace(string(branch))
 	if name == "" {
 		return GitInfo{}
 	}
 	// show only git tracked changes
-	diff, _ := output(ctx, "git", "-C", path, "diff", "--no-ext-diff", "--numstat", "HEAD")
+	diff, _ := cmdExec("git", "-C", path, "diff", "--no-ext-diff", "--numstat", "HEAD")
 	added, removed := parseNumstat(string(diff))
 	return GitInfo{name, added, removed}
 }
