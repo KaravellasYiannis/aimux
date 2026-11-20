@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -119,7 +120,11 @@ func gitCmd(path string) tea.Cmd {
 
 func switchPaneCmd(pane string) tea.Cmd {
 	return func() tea.Msg {
-		_, err := tmuxExec("switch-client", "-t", pane)
+		args := []string{"switch-client", "-t", pane}
+		if client := os.Getenv("AIMUX_CLIENT"); client != "" {
+			args = append(args, "-c", client)
+		}
+		_, err := tmuxExec(args...)
 		if err == nil {
 			acknowledge(pane)
 		}

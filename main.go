@@ -32,10 +32,14 @@ func main() {
 }
 
 func runClear(args []string) {
-	if len(args) != 0 {
+	switch len(args) {
+	case 0:
+		clearAgent(localPane())
+	case 1:
+		clearAgent(args[0])
+	default:
 		usage()
 	}
-	clearAgent()
 }
 
 func runList(args []string) {
@@ -55,14 +59,14 @@ func runCount(args []string) {
 }
 
 func runAcknowledge(args []string) {
-	if len(args) > 1 {
+	switch len(args) {
+	case 0:
+		acknowledge(localPane())
+	case 1:
+		acknowledge(args[0])
+	default:
 		usage()
 	}
-	if len(args) == 1 {
-		acknowledge(args[0])
-		return
-	}
-	acknowledge("")
 }
 
 func runSet(args []string) {
@@ -89,6 +93,6 @@ func runPick(args []string) {
 
 func usage() {
 	fmt.Fprintln(os.Stderr,
-		"usage: aimux set working|blocked|idle|done | clear | acknowledge [PANE] | list | count | pick")
+		"usage: aimux set working|blocked|idle|done | clear [PANE] | acknowledge [PANE] | list | count | pick")
 	os.Exit(2)
 }

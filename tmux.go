@@ -54,44 +54,60 @@ func tmuxExec(args ...string) ([]byte, error) {
 	return cmdExec("tmux", args...)
 }
 
-func setAgent(status string) {
-	pane := os.Getenv("TMUX_PANE")
-	if pane == "" {
-		return
+func isPaneID(id string) bool {
+	if len(id) < 2 || id[0] != '%' {
+		return false
 	}
-	// Hook callers intentionally ignore tmux failures. Agent tools must keep
-	// running even if their pane disappears during shutdown.
-	tmuxExec("set-option", "-po", "-t", pane, "@aimux_started", strconv.FormatInt(time.Now().UnixMilli(), 10))
-	tmuxExec("set-option", "-p", "-t", pane, "@aimux_status", status)
-	if status == "done" {
-		// A result observed while its pane is already focused is not unseen.
-		focused, _ := tmuxExec("display-message", "-p", "-t", pane, "#{&&:#{pane_active},#{&&:#{window_active},#{session_attached}}}")
-		if strings.TrimSpace(string(focused)) == "1" {
-			acknowledge(pane)
+	for _, c := range id[1:] {
+		if c < '0' || c > '9' {
+			return false
 		}
 	}
+	return true
 }
 
-func clearAgent() {
+func localPane() string {
 	pane := os.Getenv("TMUX_PANE")
+	if os.Getenv("TMUX") == "" || !isPaneID(pane) {
+		return ""
+	}
+	return pane
+}
+
+func setAgent(status string) {
+	pane := localPane()
 	if pane == "" {
 		return
 	}
-	tmuxExec("set-option", "-pu", "-t", pane, "@aimux_status")
-	tmuxExec("set-option", "-pu", "-t", pane, "@aimux_started")
+
+	command := changeStatus(pane, status)
+	if status == "done" {
+		// A result observed while its pane is already focused is not unseen.
+		const visible = "#{&&:#{pane_active},#{window_active_clients}}"
+		command = fmt.Sprintf("if-shell -F -t %s '%s' { %s } { %s }", pane, visible, changeStatus(pane, "idle"), command)
+	}
+	// Run the check and both writes on the same server queue. Duplicate
+	// reports must not reset the elapsed time or re-register dead panes.
+	tmuxExec("if-shell", "-F", "-t", pane, "#{!:#{pane_dead}}", command)
+}
+
+func changeStatus(pane, status string) string {
+	return fmt.Sprintf("if-shell -F -t %[1]s '#{!=:#{@aimux_status},%[2]s}' { set-option -p -t %[1]s @aimux_started %[3]d ; set-option -p -t %[1]s @aimux_status %[2]s }",
+		pane, status, time.Now().UnixMilli())
+}
+
+func clearAgent(pane string) {
+	if !isPaneID(pane) || os.Getenv("TMUX") == "" {
+		return
+	}
+	tmuxExec("set-option", "-pqu", "-t", pane, "@aimux_status", ";", "set-option", "-pqu", "-t", pane, "@aimux_started")
 }
 
 func acknowledge(pane string) {
-	if pane == "" {
-		pane = os.Getenv("TMUX_PANE")
-	}
-	if pane == "" {
+	if !isPaneID(pane) || os.Getenv("TMUX") == "" {
 		return
 	}
-	status, _ := tmuxExec("show-option", "-pqv", "-t", pane, "@aimux_status")
-	if strings.TrimSpace(string(status)) == "done" {
-		tmuxExec("set-option", "-p", "-t", pane, "@aimux_status", "idle")
-	}
+	tmuxExec("if-shell", "-F", "-t", pane, "#{==:#{@aimux_status},done}", changeStatus(pane, "idle"))
 }
 
 func agents() []Agent {
@@ -104,7 +120,7 @@ func loadAgents() ([]Agent, error) {
 	// sessions. A missing status option marks a pane as unregistered.
 	// ponytail: pane_title is supplied by the harness; add hook metadata only if
 	// a harness stops setting useful terminal titles.
-	const format = "#{pane_id}\t#{?@aimux_status,1,-}\t#{@aimux_status}\t#{session_name}\t#{pane_title}\t#{@aimux_started}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}"
+	const format = "#{pane_id}\t#{?#{&&:#{@aimux_status},#{!:#{pane_dead}}},1,-}\t#{@aimux_status}\t#{session_name}\t#{pane_title}\t#{@aimux_started}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}"
 	out, err := tmuxExec("list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, err
@@ -118,12 +134,14 @@ func parseAgents(out string) []Agent {
 		return nil
 	}
 	var result []Agent
+	seen := make(map[string]bool)
 	for line := range strings.SplitSeq(out, "\n") {
 		// SplitN preserves tabs in the final path field.
 		fields := strings.SplitN(line, "\t", 8)
-		if len(fields) != 8 || fields[1] == "-" {
+		if len(fields) != 8 || fields[1] == "-" || seen[fields[0]] {
 			continue
 		}
+		seen[fields[0]] = true
 		if fields[2] == "" {
 			fields[2] = "idle"
 		}
