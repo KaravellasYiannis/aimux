@@ -87,6 +87,7 @@ distinguish actual permission dialogs from automatically allowed tools.
 | `j` / `k` | Select agent |
 | `Enter` | Switch to its pane |
 | `Ctrl+u` / `Ctrl+d` | Scroll preview |
+| `Ctrl+s` | Mark the selected `done` session as seen without switching to it |
 | `i` | Forward input to the pane |
 | `Esc` | Leave input mode |
 | `q` | Quit |

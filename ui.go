@@ -298,6 +298,13 @@ func (p picker) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		p.scrollPreview(-max(1, p.bodyHeight()/2))
 	case "ctrl+d":
 		p.scrollPreview(max(1, p.bodyHeight()/2))
+	case "ctrl+s":
+		if before != "" && p.agents[p.cursor].Status == "done" {
+			return p, func() tea.Msg {
+				acknowledge(before)
+				return nil
+			}
+		}
 	case "enter":
 		if before != "" {
 			return p, switchPaneCmd(before)
@@ -447,7 +454,7 @@ func (p picker) View() tea.View {
 		}
 	}
 
-	footer := "  j/k move  Enter switch  i input  q quit  Ctrl-U/D preview Ctrl-X Delete"
+	footer := "  j/k move  Enter switch  i input  q quit  Ctrl-U/D preview  Ctrl-S mark seen  Ctrl-X delete"
 	border, label := dim, " Preview "
 	if p.inputMode {
 		footer = "Esc exit input mode"
