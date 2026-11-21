@@ -43,6 +43,8 @@ type picker struct {
 	// previewBusy serializes capture-pane calls. follow pins the viewport to
 	// the bottom until the user scrolls.
 	follow, previewBusy, inputMode bool
+	inputBusy                      bool
+	inputQueue                     []tea.Cmd
 
 	err error
 }
@@ -71,8 +73,8 @@ type (
 type (
 	switchMsg struct{ err error }
 	inputMsg  struct {
-		pane, content string
-		err           error
+		pane string
+		err  error
 	}
 )
 
@@ -148,11 +150,8 @@ func sendKeyCmd(pane, key string, literal bool) tea.Cmd {
 		if literal {
 			args = append(args, "-l")
 		}
-		if _, err := tmuxExec(append(args, key)...); err != nil {
-			return inputMsg{pane: pane, err: err}
-		}
-		out, err := tmuxExec("capture-pane", "-p", "-e", "-S", "-200", "-t", pane)
-		return inputMsg{pane: pane, content: string(out), err: err}
+		_, err := tmuxExec(append(args, key)...)
+		return inputMsg{pane: pane, err: err}
 	}
 }
 
@@ -164,11 +163,8 @@ func pasteCmd(pane, content string) tea.Cmd {
 		if err := cmd.Run(); err != nil {
 			return inputMsg{pane: pane, err: err}
 		}
-		if _, err := tmuxExec("paste-buffer", "-t", pane, "-p", "-d"); err != nil {
-			return inputMsg{pane: pane, err: err}
-		}
-		out, err := tmuxExec("capture-pane", "-p", "-e", "-S", "-200", "-t", pane)
-		return inputMsg{pane: pane, content: string(out), err: err}
+		_, err := tmuxExec("paste-buffer", "-t", pane, "-p", "-d")
+		return inputMsg{pane: pane, err: err}
 	}
 }
 
@@ -180,7 +176,8 @@ func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return p.updateKey(msg)
 	case tea.PasteMsg:
 		if pane := p.selectedPane(); p.inputMode && pane != "" && msg.Content != "" {
-			return p, pasteCmd(pane, msg.Content)
+			cmd := p.enqueueInput(pasteCmd(pane, msg.Content))
+			return p, cmd
 		}
 	case inventoryTick:
 		return p, loadInventoryCmd
@@ -228,14 +225,15 @@ func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return p, previewTickCmd(p.inputMode)
 	case inputMsg:
-		if msg.pane != p.selectedPane() {
-			return p, nil
+		if msg.pane == p.selectedPane() {
+			p.err = msg.err
+			if msg.err != nil {
+				p.inputQueue = nil
+			}
 		}
-		p.err = msg.err
-		if msg.err == nil {
-			p.preview = msg.content
-		}
-		return p, nil
+		p.inputBusy = false
+		cmd := p.nextInput()
+		return p, cmd
 	case gitMsg:
 		selected := p.selectedPane()
 		p.git[msg.path] = msg.info
@@ -261,7 +259,8 @@ func (p picker) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if pane := p.selectedPane(); pane != "" {
 			if key, literal := inputKey(msg); key != "" {
-				return p, sendKeyCmd(pane, key, literal)
+				cmd := p.enqueueInput(sendKeyCmd(pane, key, literal))
+				return p, cmd
 			}
 		}
 		return p, nil
@@ -334,6 +333,8 @@ func inputKey(msg tea.KeyPressMsg) (string, bool) {
 		return "Left", false
 	case "right":
 		return "Right", false
+	case "ctrl+c":
+		return "C-c", false
 	}
 	key := msg.Key()
 	if key.Text != "" {
@@ -347,6 +348,23 @@ func inputKey(msg tea.KeyPressMsg) (string, bool) {
 	return "", false
 }
 
+func (p *picker) enqueueInput(cmd tea.Cmd) tea.Cmd {
+	// Bubble Tea runs commands concurrently; Enter must not overtake a dialog choice.
+	p.inputQueue = append(p.inputQueue, cmd)
+	return p.nextInput()
+}
+
+func (p *picker) nextInput() tea.Cmd {
+	if p.inputBusy || len(p.inputQueue) == 0 {
+		return nil
+	}
+	cmd := p.inputQueue[0]
+	p.inputQueue[0] = nil
+	p.inputQueue = p.inputQueue[1:]
+	p.inputBusy = true
+	return cmd
+}
+
 func (p *picker) requestPreview() tea.Cmd {
 	pane := p.selectedPane()
 	if pane == "" || p.previewBusy {
@@ -358,6 +376,7 @@ func (p *picker) requestPreview() tea.Cmd {
 
 func (p *picker) resetPreview() {
 	p.preview, p.previewTop, p.follow = "", 0, true
+	p.inputMode, p.inputQueue = false, nil
 }
 
 func (p picker) selectedPane() string {
