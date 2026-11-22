@@ -6,12 +6,9 @@ keyboard input to the selected pane.
 
 ## Preview
 
-![Aimux dashboard showing four agent sessions and a live output preview](assets/aimux-dashboard.png)
+![Live Omarchy capture of the Aimux dashboard showing four agent states and the selected pane's output](assets/aimux-dashboard.png)
 
-The animation shows selecting agents with different statuses and switching the
-output preview.
-
-![Animated Aimux dashboard selection and preview](assets/aimux-demo.gif)
+Captured from the live Omarchy desktop with synthetic pane output.
 
 ## Install
 
