@@ -530,11 +530,11 @@ func fit(value string, width int) string {
 func statusLabel(status string) string {
 	switch status {
 	case "working":
-		return green + workingFrames[time.Now().UnixMilli()/500%int64(len(workingFrames))] + " working" + reset
+		return yellow + workingFrames[time.Now().UnixMilli()/500%int64(len(workingFrames))] + " working" + reset
 	case "blocked":
 		return red + "! blocked" + reset
 	case "done":
-		return cyan + "● done   " + reset
+		return green + "● done   " + reset
 	default:
 		return dim + "○ idle   " + reset
 	}

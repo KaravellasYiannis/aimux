@@ -171,7 +171,7 @@ func countSummary(agents []Agent) string {
 			done++
 		}
 	}
-	return fmt.Sprintf("[#[fg=green]%d#[default] #[fg=red]%d#[default] #[dim]%d#[default] #[fg=cyan]%d#[default]]", working, blocked, idle, done)
+	return fmt.Sprintf("[#[fg=yellow]%d#[default] #[fg=red]%d#[default] #[dim]%d#[default] #[fg=green]%d#[default]]", working, blocked, idle, done)
 }
 
 type GitInfo struct {

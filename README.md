@@ -36,15 +36,16 @@ set-hook -g 'pane-focus-in[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" acknow
 set-hook -g 'pane-died[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" clear \"#{hook_pane}\""'
 ```
 
-Optional color-coded tmux tabs when the active pane is registered: blue for
-working, red for blocked, green for done, and gray for idle. An asterisk marks
-the active window.
+The dashboard, tmux tabs, and status-bar counts use yellow for working, red
+for blocked, and green for done. Idle stays neutral. Optional color-coded
+tabs appear when the active pane is registered. An asterisk marks the active
+window.
 
 ```txt
 set -gw automatic-rename on
 set -g window-status-separator ' '
 set -g window-status-current-style none
-set -gw @aimux_tab_bg '#{?#{==:#{@aimux_status},working},blue,#{?#{==:#{@aimux_status},blocked},red,#{?#{==:#{@aimux_status},done},green,brightblack}}}'
+set -gw @aimux_tab_bg '#{?#{==:#{@aimux_status},working},yellow,#{?#{==:#{@aimux_status},blocked},red,#{?#{==:#{@aimux_status},done},green,brightblack}}}'
 set -gw @aimux_tab_fg '#{?#{==:#{E:@aimux_tab_bg},brightblack},brightwhite,black}'
 set -gw @aimux_agent_name '#{&&:#{@aimux_status},#{&&:#{!:#{pane_dead}},#{!:#{m:docker*,#{pane_current_command}}}}}'
 set -gw @aimux_tab_name '#{?automatic-rename,#{?#{E:@aimux_agent_name},#[push-default]#[fg=#{E:@aimux_tab_fg}#,bg=#{E:@aimux_tab_bg}]#I:#{b;qh:pane_current_path}#{?window_active,*, }#[default]#[pop-default],#I:#{s/[#]/\0\0/:#{E:automatic-rename-format}}#{?window_active,*, }},#I:#W#{?window_active,*, }}'
