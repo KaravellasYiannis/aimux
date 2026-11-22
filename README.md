@@ -4,12 +4,6 @@
 shows their status and elapsed time, previews their output, and can forward
 keyboard input to the selected pane.
 
-## Preview
-
-![Live Omarchy capture of the Aimux dashboard showing four agent states and the selected pane's output](assets/aimux-dashboard.png)
-
-Captured from the live Omarchy desktop with synthetic pane output.
-
 ## Install
 
 Requires Go 1.27.1 or later and tmux. The popup and focus-hook configuration
