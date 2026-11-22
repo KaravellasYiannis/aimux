@@ -1,0 +1,31 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "^(startup|resume|clear|fork)$",
+        "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/aimux\" set idle", "timeout": 2 }]
+      }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/aimux\" set working", "timeout": 2 }] }
+    ],
+    "PreToolUse": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/aimux\" set working", "timeout": 2 }] }
+    ],
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/aimux\" set blocked", "timeout": 2 }] }
+    ],
+    "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/aimux\" set working", "timeout": 2 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/aimux\" set done && printf '{}\\n'", "timeout": 2 }] }
+    ],
+    "Interrupt": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/aimux\" set done", "timeout": 2 }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/.local/bin/aimux\" clear", "timeout": 2 }] }
+    ]
+  }
+}

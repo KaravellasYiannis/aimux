@@ -4,24 +4,34 @@
 shows their status and elapsed time, previews their output, and can forward
 keyboard input to the selected pane.
 
+## Preview
+
+![Aimux dashboard showing four agent sessions and a live output preview](assets/aimux-dashboard.png)
+
+The animation shows selecting agents with different statuses and switching the
+output preview.
+
+![Animated Aimux dashboard selection and preview](assets/aimux-demo.gif)
+
 ## Install
 
-Requires Go and tmux. The popup and focus-hook configuration below has been
-tested with tmux 3.8.
+Requires Go 1.27.1 or later and tmux. The popup and focus-hook configuration
+below has been tested with tmux 3.8.
 
 ```sh
-go build -o ~/.local/bin/aimux .
+mkdir -p "$HOME/.local/bin"
+go build -o "$HOME/.local/bin/aimux" .
 ```
 
 Make sure `~/.local/bin` is on the `PATH` used by your agents.
 
 ## Tmux
 
-Add this to `~/.tmux.conf`:
+Add this to your tmux config (`~/.tmux.conf` or `~/.config/tmux/tmux.conf`):
 
 ```txt
 # Prefix + a opens the dashboard on the client that pressed the key.
-bind a run-shell -C 'display-popup -E -c "#{client_name}" -w 75% -h 70% -e "AIMUX_CLIENT=#{client_name}" "\"\$HOME/.local/bin/aimux\" pick"'
+bind -N "Show agent dashboard" a run-shell -C 'display-popup -E -c "#{client_name}" -w 75% -h 70% -x C -y C -e "AIMUX_CLIENT=#{client_name}" "\"\$HOME/.local/bin/aimux\" pick"'
 
 # Completed output becomes idle when its pane is focused.
 set -g focus-events on
@@ -29,24 +39,32 @@ set-hook -g 'pane-focus-in[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" acknow
 set-hook -g 'pane-died[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" clear \"#{hook_pane}\""'
 ```
 
-Optional `[directory ▶]` tmux tab names when the active pane is registered.
-The symbols are `▶` working, `!` blocked, `✓` done, and `○` idle:
+Optional color-coded tmux tabs when the active pane is registered: blue for
+working, red for blocked, green for done, and gray for idle. An asterisk marks
+the active window.
 
 ```txt
 set -gw automatic-rename on
-set -gw @aimux_tab_symbol '#{?#{==:#{@aimux_status},working},▶,#{?#{==:#{@aimux_status},blocked},!,#{?#{==:#{@aimux_status},done},✓,○}}}'
-set -gw automatic-rename-format '#{?#{&&:#{@aimux_status},#{!:#{pane_dead}}},[#{b:pane_current_path} #{E:@aimux_tab_symbol}],#{b:pane_current_path}}'
-set -g window-status-format ' #I:#{?automatic-rename,#{s/[#]/\0\0/:#{E:automatic-rename-format}},#W} '
-set -g window-status-current-format ' #I:#{?automatic-rename,#{s/[#]/\0\0/:#{E:automatic-rename-format}},#W} '
+set -g window-status-separator ' '
+set -g window-status-current-style none
+set -gw @aimux_tab_bg '#{?#{==:#{@aimux_status},working},blue,#{?#{==:#{@aimux_status},blocked},red,#{?#{==:#{@aimux_status},done},green,brightblack}}}'
+set -gw @aimux_tab_fg '#{?#{==:#{E:@aimux_tab_bg},brightblack},brightwhite,black}'
+set -gw @aimux_agent_name '#{&&:#{@aimux_status},#{&&:#{!:#{pane_dead}},#{!:#{m:docker*,#{pane_current_command}}}}}'
+set -gw @aimux_tab_name '#{?automatic-rename,#{?#{E:@aimux_agent_name},#[push-default]#[fg=#{E:@aimux_tab_fg}#,bg=#{E:@aimux_tab_bg}]#I:#{b;qh:pane_current_path}#{?window_active,*, }#[default]#[pop-default],#I:#{s/[#]/\0\0/:#{E:automatic-rename-format}}#{?window_active,*, }},#I:#W#{?window_active,*, }}'
+set -gw automatic-rename-format '#{?#{m:docker*,#{pane_current_command}},@#{b:pane_current_path}@,#{?#{&&:#{!:#{E:@aimux_agent_name}},#{m:*ssh*,#{pane_current_command}}},@#{b:pane_current_path},#{b:pane_current_path}}}'
+set -g window-status-format '#[fg=default]#{E:@aimux_tab_name}'
+set -g window-status-current-format '#[fg=default]#{E:@aimux_tab_name}'
 ```
 
-Optional `[working blocked idle done]` status-bar counts (colors are included):
+Optional color-coded `[working blocked idle done]` status-bar counts, refreshed
+every second. If you already have a `status-right`, add the `#(...)` to it.
 
 ```txt
-set -g status-right '#(~/.local/bin/aimux count) ...rest of your configuration...'
+set -g status-interval 1
+set -g status-right '#(~/.local/bin/aimux count)'
 ```
 
-Reload tmux with `tmux source-file ~/.tmux.conf`.
+Reload tmux with `tmux source-file` followed by the path to your config.
 
 ## Agent Hooks
 
@@ -80,20 +98,25 @@ Use the [Copilot hook and extension](integrations/copilot/README.md). The
 extension tracks outstanding dialog IDs and uses the permission-prompt hook to
 distinguish actual permission dialogs from automatically allowed tools.
 
+### Codex CLI
+
+Install [the Codex hooks](integrations/codex/hooks.json) as
+`~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json` if set). If that file already
+exists, merge the entries into its `hooks` object. In Codex, open `/hooks` to
+review and trust the aimux hooks; Codex skips untrusted hooks. They register
+sessions, report work and permission prompts, mark stops and interrupts as
+done, and clear the pane on session end.
+
 ## Controls
 
 | Key | Action |
 | --- | --- |
-| `j` / `k` | Select agent |
+| `j` / `k` or arrow keys | Select agent |
+| `G` | Select the last agent |
 | `Enter` | Switch to its pane |
 | `Ctrl+u` / `Ctrl+d` | Scroll preview |
 | `Ctrl+s` | Mark the selected `done` session as seen without switching to it |
+| `Ctrl+x` | Kill the selected pane immediately, without confirmation |
 | `i` | Forward input to the pane |
-| `Esc` | Leave input mode |
-| `q` | Quit |
-
-## Checks
-
-After building, run `bash tests/tmux.sh ~/.local/bin/aimux` for the pane-state
-checks against an isolated tmux server. The adapter READMEs link to their
-lifecycle tests.
+| `Esc` | Leave input mode, or quit if already in the dashboard |
+| `q` / `Ctrl+c` | Quit the dashboard when not in input mode |

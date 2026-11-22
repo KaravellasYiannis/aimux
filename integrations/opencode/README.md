@@ -22,5 +22,3 @@ permissions and forms (including the V2 question tool) take precedence over
 execution state. Location-wide forms are ignored because they have no owning
 session. The pane becomes `done` when its tracked work settles; aimux handles
 acknowledgement. A normal TUI exit or plugin unload clears the row.
-
-Run the adapter logic checks with `node --test integrations/opencode/adapter.test.js`.
