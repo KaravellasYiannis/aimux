@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -34,19 +35,29 @@ func (b *prefixBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func cmdExec(name string, args ...string) ([]byte, error) {
-	var out prefixBuffer
+func cmdExec(name string, stdin io.Reader, args ...string) ([]byte, error) {
+	var out, stderr prefixBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdin = stdin
 	cmd.Stdout = &out
+	cmd.Stderr = &stderr
 	err := cmd.Run()
+	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if detail := strings.TrimSpace(stderr.String()); detail != "" {
+			err = fmt.Errorf("%w: %s", err, detail)
+		}
+	}
 	return out.Bytes(), err
 }
 
 func tmuxExec(args ...string) ([]byte, error) {
-	return cmdExec("tmux", args...)
+	return cmdExec("tmux", nil, args...)
 }
 
 func isPaneID(id string) bool {
@@ -69,10 +80,10 @@ func localPane() string {
 	return pane
 }
 
-func setAgent(status string) {
+func setAgent(status string) error {
 	pane := localPane()
 	if pane == "" {
-		return
+		return nil
 	}
 
 	command := changeStatus(pane, status)
@@ -80,7 +91,7 @@ func setAgent(status string) {
 		const visible = "#{&&:#{pane_active},#{window_active_clients}}"
 		command = fmt.Sprintf("if-shell -F -t %s '%s' { %s } { %s }", pane, visible, changeStatus(pane, "idle"), command)
 	}
-	tmuxExec("if-shell", "-F", "-t", pane, "#{!:#{pane_dead}}", command)
+	return paneCondition(pane, "#{!:#{pane_dead}}", command)
 }
 
 func changeStatus(pane, status string) string {
@@ -92,23 +103,25 @@ func changeStatus(pane, status string) string {
 		pane, status, time.Now().UnixMilli(), notify)
 }
 
-func clearAgent(pane string) {
+func clearAgent(pane string) error {
 	if !isPaneID(pane) || os.Getenv("TMUX") == "" {
-		return
+		return nil
 	}
-	tmuxExec("set-option", "-pqu", "-t", pane, "@aimux_status", ";", "set-option", "-pqu", "-t", pane, "@aimux_started")
+	_, err := tmuxExec("set-option", "-pu", "-t", pane, "@aimux_status", ";", "set-option", "-pu", "-t", pane, "@aimux_started")
+	return err
 }
 
-func acknowledge(pane string) {
+func acknowledge(pane string) error {
 	if !isPaneID(pane) || os.Getenv("TMUX") == "" {
-		return
+		return nil
 	}
-	tmuxExec("if-shell", "-F", "-t", pane, "#{==:#{@aimux_status},done}", changeStatus(pane, "idle"))
+	return paneCondition(pane, "#{==:#{@aimux_status},done}", changeStatus(pane, "idle"))
 }
 
-func agents() []Agent {
-	agents, _ := loadAgents()
-	return agents
+func paneCondition(pane, condition, command string) error {
+	// if-shell -t alone silently accepts a missing pane.
+	_, err := tmuxExec("show-options", "-p", "-t", pane, ";", "if-shell", "-F", "-t", pane, condition, command)
+	return err
 }
 
 const liveAgent = "live-agent"
@@ -146,10 +159,6 @@ func parseAgents(out string) []Agent {
 	return result
 }
 
-func countAgents() string {
-	return countSummary(agents())
-}
-
 func countSummary(agents []Agent) string {
 	var working, blocked, idle, done int
 	for _, agent := range agents {
@@ -173,15 +182,15 @@ type GitInfo struct {
 }
 
 func gitInfo(path string) GitInfo {
-	branch, _ := cmdExec("git", "-C", path, "branch", "--show-current")
+	branch, _ := cmdExec("git", nil, "-C", path, "branch", "--show-current")
 	if len(strings.TrimSpace(string(branch))) == 0 {
-		branch, _ = cmdExec("git", "-C", path, "rev-parse", "--short", "HEAD")
+		branch, _ = cmdExec("git", nil, "-C", path, "rev-parse", "--short", "HEAD")
 	}
 	name := strings.TrimSpace(string(branch))
 	if name == "" {
 		return GitInfo{}
 	}
-	diff, _ := cmdExec("git", "-C", path, "diff", "--no-ext-diff", "--numstat", "HEAD")
+	diff, _ := cmdExec("git", nil, "-C", path, "diff", "--no-ext-diff", "--numstat", "HEAD")
 	added, removed := parseNumstat(string(diff))
 	return GitInfo{name, added, removed}
 }

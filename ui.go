@@ -1,9 +1,9 @@
 package main
 
 import (
+	"crypto/rand"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,7 +123,7 @@ func switchPaneCmd(pane string) tea.Cmd {
 		}
 		_, err := tmuxExec(args...)
 		if err == nil {
-			acknowledge(pane)
+			err = acknowledge(pane)
 		}
 		return switchMsg{err}
 	}
@@ -152,13 +152,12 @@ func sendKeyCmd(pane, key string, literal bool) tea.Cmd {
 
 func pasteCmd(pane, content string) tea.Cmd {
 	return func() tea.Msg {
-		cmd := exec.Command("tmux", "load-buffer", "-")
-		cmd.Stdin = strings.NewReader(content)
-
-		if err := cmd.Run(); err != nil {
-			return inputMsg{pane: pane, err: err}
+		buffer := "aimux-" + rand.Text()
+		_, err := cmdExec("tmux", strings.NewReader(content),
+			"load-buffer", "-b", buffer, "-", ";", "paste-buffer", "-b", buffer, "-t", pane, "-p", "-d")
+		if err != nil {
+			tmuxExec("delete-buffer", "-b", buffer)
 		}
-		_, err := tmuxExec("paste-buffer", "-t", pane, "-p", "-d")
 		return inputMsg{pane: pane, err: err}
 	}
 }
@@ -197,6 +196,8 @@ func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return p, cmd
 	case gitMsg:
 		p.gitLookups[msg.path] = &msg.info
+	case error:
+		p.err = msg
 	case switchMsg:
 		p.err = msg.err
 		return p, tea.Quit
@@ -289,8 +290,7 @@ func (p picker) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+s":
 		if before != "" && p.agents[p.cursor].Status == "done" {
 			return p, func() tea.Msg {
-				acknowledge(before)
-				return nil
+				return acknowledge(before)
 			}
 		}
 	case "enter":
