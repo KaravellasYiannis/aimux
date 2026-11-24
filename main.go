@@ -26,6 +26,11 @@ func main() {
 		runSet(args[1:])
 	case "pick":
 		runPick(args[1:])
+	case "toast":
+		if err := runToast(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "aimux toast:", err)
+			os.Exit(1)
+		}
 	default:
 		usage()
 	}
@@ -93,6 +98,6 @@ func runPick(args []string) {
 
 func usage() {
 	fmt.Fprintln(os.Stderr,
-		"usage: aimux set working|blocked|idle|done | clear [PANE] | acknowledge [PANE] | list | count | pick")
+		"usage: aimux set working|blocked|idle|done | clear [PANE] | acknowledge [PANE] | list | count | pick | toast [done|blocked] [PANE]")
 	os.Exit(2)
 }

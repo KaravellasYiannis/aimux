@@ -58,6 +58,21 @@ set -g status-right '#(~/.local/bin/aimux count)'
 
 Reload tmux with `tmux source-file` followed by the path to your config.
 
+### Toasts (tmux 3.8+)
+
+Run `aimux toast` for a green alert or `aimux toast blocked` for a red one.
+Both show the current pane's session and title without changing its agent status.
+
+To show alerts automatically when a background agent finishes or needs input:
+
+```tmux
+set-hook -g @aimux-toast {
+    if-shell -F '#{&&:#{session_attached},#{!:#{&&:#{window_active},#{pane_active}}}}' {
+        run-shell -b '"$HOME/.local/bin/aimux" toast #{q:@aimux_status} #{hook_pane}'
+    }
+}
+```
+
 ## Agent Hooks
 
 Adapters must pass the agent's `TMUX` and `TMUX_PANE` environment. Without
