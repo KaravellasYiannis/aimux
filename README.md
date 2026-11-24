@@ -21,10 +21,8 @@ Make sure `~/.local/bin` is on the `PATH` used by your agents.
 Add this to your tmux config (`~/.tmux.conf` or `~/.config/tmux/tmux.conf`):
 
 ```txt
-# Prefix + a opens the dashboard on the client that pressed the key.
 bind -N "Show agent dashboard" a run-shell -C 'display-popup -E -c "#{client_name}" -w 75% -h 70% -x C -y C -e "AIMUX_CLIENT=#{client_name}" "\"\$HOME/.local/bin/aimux\" pick"'
 
-# Completed output becomes idle when its pane is focused.
 set -g focus-events on
 set-hook -g 'pane-focus-in[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" acknowledge \"#{hook_pane}\""'
 set-hook -g 'pane-died[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" clear \"#{hook_pane}\""'
@@ -79,13 +77,13 @@ Adapters must pass the agent's `TMUX` and `TMUX_PANE` environment. Without
 both, status writes are ignored rather than targeting another pane. Adapters
 report this lifecycle:
 
-```sh
-aimux set idle     # registered, no unobserved output
-aimux set working  # agent is running
-aimux set blocked  # waiting for user input
-aimux set done     # stopped with unobserved output
-aimux clear        # agent exited
-```
+| Command | State |
+| --- | --- |
+| `aimux set idle` | Registered, no unobserved output |
+| `aimux set working` | Agent is running |
+| `aimux set blocked` | Waiting for user input |
+| `aimux set done` | Stopped with unobserved output |
+| `aimux clear` | Agent exited |
 
 These transitions should be automatic and configured by hooks. A missing
 `@aimux_status` means the pane is not registered. `aimux acknowledge` changes

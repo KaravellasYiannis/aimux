@@ -84,7 +84,6 @@ func showToast(status, pane string) {
 }
 
 func toastLabel(value string, width int) string {
-	// Pane titles are terminal-controlled: only render text, never escape sequences.
 	value = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '

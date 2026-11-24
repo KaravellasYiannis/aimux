@@ -13,8 +13,6 @@ import (
 
 const commandTimeout = 2 * time.Second
 
-// Agent is the pane-local state reported by an agent hook.
-// Pane is the stable identity; the remaining fields are display metadata.
 type Agent struct {
 	Pane    string
 	Status  string
@@ -25,27 +23,24 @@ type Agent struct {
 	Path    string
 }
 
-// cappedBuffer accepts all writes while retaining only a bounded prefix. This
-// lets child processes finish normally without allowing their output to grow
-// memory without bound.
-type cappedBuffer struct{ bytes.Buffer }
+type prefixBuffer struct{ bytes.Buffer }
 
-const outLimit = 4 << 20
+const outputPrefixLimit = 4 << 20
 
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if remaining := outLimit - b.Len(); remaining > 0 {
+func (b *prefixBuffer) Write(p []byte) (int, error) {
+	if remaining := outputPrefixLimit - b.Len(); remaining > 0 {
 		_, _ = b.Buffer.Write(p[:min(len(p), remaining)])
 	}
 	return len(p), nil
 }
 
 func cmdExec(name string, args ...string) ([]byte, error) {
-	var out cappedBuffer
+	var out prefixBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdout = &out // implicit call of cappedBuffer.Write()
+	cmd.Stdout = &out
 	err := cmd.Run()
 	return out.Bytes(), err
 }
@@ -82,12 +77,9 @@ func setAgent(status string) {
 
 	command := changeStatus(pane, status)
 	if status == "done" {
-		// A result observed while its pane is already focused is not unseen.
 		const visible = "#{&&:#{pane_active},#{window_active_clients}}"
 		command = fmt.Sprintf("if-shell -F -t %s '%s' { %s } { %s }", pane, visible, changeStatus(pane, "idle"), command)
 	}
-	// Run the check and both writes on the same server queue. Duplicate
-	// reports must not reset the elapsed time or re-register dead panes.
 	tmuxExec("if-shell", "-F", "-t", pane, "#{!:#{pane_dead}}", command)
 }
 
@@ -119,12 +111,10 @@ func agents() []Agent {
 	return agents
 }
 
+const liveAgent = "live-agent"
+
 func loadAgents() ([]Agent, error) {
-	// One list-panes call keeps count and dashboard refreshes cheap across all
-	// sessions. A missing status option marks a pane as unregistered.
-	// ponytail: pane_title is supplied by the harness; add hook metadata only if
-	// a harness stops setting useful terminal titles.
-	const format = "#{pane_id}\t#{?#{&&:#{@aimux_status},#{!:#{pane_dead}}},1,-}\t#{@aimux_status}\t#{session_name}\t#{pane_title}\t#{@aimux_started}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}"
+	const format = "#{pane_id}\t#{?#{&&:#{@aimux_status},#{!:#{pane_dead}}}," + liveAgent + ",-}\t#{@aimux_status}\t#{session_name}\t#{pane_title}\t#{@aimux_started}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}"
 	out, err := tmuxExec("list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, err
@@ -140,9 +130,8 @@ func parseAgents(out string) []Agent {
 	var result []Agent
 	seen := make(map[string]bool)
 	for line := range strings.SplitSeq(out, "\n") {
-		// SplitN preserves tabs in the final path field.
 		fields := strings.SplitN(line, "\t", 8)
-		if len(fields) != 8 || fields[1] == "-" || seen[fields[0]] {
+		if len(fields) != 8 || fields[1] != liveAgent || seen[fields[0]] {
 			continue
 		}
 		seen[fields[0]] = true
@@ -184,8 +173,6 @@ type GitInfo struct {
 }
 
 func gitInfo(path string) GitInfo {
-	// The picker caches this result by path, so these commands run once per
-	// newly observed working directory rather than on every poll.
 	branch, _ := cmdExec("git", "-C", path, "branch", "--show-current")
 	if len(strings.TrimSpace(string(branch))) == 0 {
 		branch, _ = cmdExec("git", "-C", path, "rev-parse", "--short", "HEAD")
@@ -194,7 +181,6 @@ func gitInfo(path string) GitInfo {
 	if name == "" {
 		return GitInfo{}
 	}
-	// show only git tracked changes
 	diff, _ := cmdExec("git", "-C", path, "diff", "--no-ext-diff", "--numstat", "HEAD")
 	added, removed := parseNumstat(string(diff))
 	return GitInfo{name, added, removed}

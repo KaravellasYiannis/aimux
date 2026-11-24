@@ -36,14 +36,13 @@ function contact(path, sessionId = "") {
   });
 }
 
-async function notify() {
+async function notifyMatchingPaneLease() {
   const { sessionId, notification_type } = JSON.parse(readFileSync(0, "utf8"));
   if (notification_type !== "permission_prompt" || typeof sessionId !== "string" ||
       !sessionId || sessionId.length > 128) return;
   const path = socketPath();
   if (!path) return;
 
-  // The hook can run while the extension is still starting or switching sessions.
   const deadline = Date.now() + 1500;
   while (Date.now() < deadline) {
     if (await contact(path, sessionId) === "accepted") return;
@@ -54,7 +53,6 @@ async function notify() {
 async function claimPane(onPrompt, isClosed) {
   const path = socketPath();
   if (!path) return;
-  // shortcut: one Copilot session owns the pane; aggregate if sidebar sessions need sharing.
   const deadline = Date.now() + 2000;
   while (!isClosed() && Date.now() < deadline) {
     const server = createServer({ allowHalfOpen: true }, socket => {
@@ -97,7 +95,6 @@ async function claimPane(onPrompt, isClosed) {
 }
 
 function write(status) {
-  // Complete each write before starting the next (including the final clear).
   spawnSync(AIMUX_BIN || "aimux", status === "clear" ? ["clear"] : ["set", status], {
     stdio: "ignore",
     timeout: 500,
@@ -115,14 +112,16 @@ async function observe() {
   const { joinSession } = await import("@microsoft/copilot-sdk/extension");
   if (!inPane) return joinSession();
 
-  let server, observer, promptWaiting, closed, bufferedStatus, watchdog;
+  let lease, observer, promptWaiting, closed, bufferedStatus, watchdog;
   const close = () => {
     if (closed) return;
     closed = true;
     clearInterval(watchdog);
-    observer?.close();
-    // Keep the pane lease until clear finishes, even when /clear starts a new session.
-    server?.close();
+    if (observer) {
+      observer.stop();
+      if (lease) write("clear");
+    }
+    lease?.close();
   };
   process.once("disconnect", close);
   process.once("exit", close);
@@ -142,24 +141,23 @@ async function observe() {
   void claimPane(() => {
     if (observer) void observer.permissionPrompt();
     else promptWaiting = true;
-  }, () => closed).then(lease => {
-    if (closed) return lease?.close();
-    server = lease;
-    if (server && bufferedStatus) write(bufferedStatus);
+  }, () => closed).then(claimed => {
+    if (closed) return claimed?.close();
+    lease = claimed;
+    if (lease && bufferedStatus) write(bufferedStatus);
   }).catch(() => {});
 
   const session = await joinSession();
   if (closed) return;
   observer = follow(session, status => {
-    if (server) write(status);
+    if (lease) write(status);
     else bufferedStatus = status;
-    if (status === "clear") close();
-  });
+  }, close);
   if (promptWaiting) void observer.permissionPrompt();
 }
 
 if (process.argv[2] === "--permission-prompt") {
-  if (inPane) await notify().catch(() => {});
+  if (inPane) await notifyMatchingPaneLease().catch(() => {});
 } else {
   await observe();
 }

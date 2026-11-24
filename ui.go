@@ -30,18 +30,14 @@ var (
 )
 
 type picker struct {
-	// agents is the latest successful inventory. Poll failures leave it intact.
 	agents        []Agent
 	cursor        int
 	width, height int
 
-	// git is a lifetime cache; its presence also reserves in-flight lookups.
-	git map[string]string
+	gitLookups map[string]*string
 
-	preview    string
-	previewTop int
-	// previewBusy serializes capture-pane calls. follow pins the viewport to
-	// the bottom until the user scrolls.
+	preview                        string
+	previewTop                     int
 	follow, previewBusy, inputMode bool
 	inputBusy                      bool
 	inputQueue                     []tea.Cmd
@@ -65,8 +61,7 @@ type (
 type (
 	previewTick struct{}
 	gitMsg      struct {
-		path,
-		info string
+		path, info string
 	}
 )
 
@@ -87,7 +82,7 @@ func pick() error {
 }
 
 func newPicker() picker {
-	return picker{width: 100, height: 24, git: map[string]string{}, follow: true}
+	return picker{width: 100, height: 24, gitLookups: map[string]*string{}, follow: true}
 }
 
 func (p picker) Init() tea.Cmd { return loadInventoryCmd }
@@ -182,48 +177,14 @@ func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case inventoryTick:
 		return p, loadInventoryCmd
 	case inventoryMsg:
-		// Schedule the next poll only after this one completes. This keeps slow
-		// tmux servers from accumulating overlapping list-panes processes.
-		cmds := []tea.Cmd{inventoryTickCmd()}
-		if msg.err != nil {
-			p.err = msg.err
-			return p, tea.Batch(cmds...)
-		}
-		selected := p.selectedPane()
-		p.setAgents(msg.agents, selected, p.cursor)
-		p.err = nil
-		for _, agent := range msg.agents {
-			if agent.Path != "" {
-				if _, cached := p.git[agent.Path]; cached {
-					continue
-				}
-				p.git[agent.Path] = "" // reserve the path while git runs
-				cmds = append(cmds, gitCmd(agent.Path))
-			}
-		}
-		if p.selectedPane() != selected {
-			p.resetPreview()
-			cmds = append(cmds, p.requestPreview())
-		}
-		return p, tea.Batch(cmds...)
+		cmd := p.finishInventory(msg)
+		return p, cmd
 	case previewTick:
 		cmd := p.requestPreview()
 		return p, cmd
 	case previewMsg:
-		p.previewBusy = false
-		// Selection can change while capture-pane is running. Never render output
-		// from the pane that was previously selected.
-		if msg.pane != p.selectedPane() {
-			cmd := p.requestPreview()
-			return p, cmd
-		}
-		if msg.err != nil {
-			p.err = msg.err
-		} else if msg.content != p.preview {
-			p.preview = msg.content
-			p.err = nil
-		}
-		return p, previewTickCmd(p.inputMode)
+		cmd := p.finishPreview(msg)
+		return p, cmd
 	case inputMsg:
 		if msg.pane == p.selectedPane() {
 			p.err = msg.err
@@ -235,19 +196,47 @@ func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := p.nextInput()
 		return p, cmd
 	case gitMsg:
-		selected := p.selectedPane()
-		p.git[msg.path] = msg.info
-		p.setAgents(p.agents, selected, p.cursor)
-		if p.selectedPane() != selected {
-			p.resetPreview()
-			cmd := p.requestPreview()
-			return p, cmd
-		}
+		p.gitLookups[msg.path] = &msg.info
 	case switchMsg:
 		p.err = msg.err
 		return p, tea.Quit
 	}
 	return p, nil
+}
+
+func (p *picker) finishInventory(msg inventoryMsg) tea.Cmd {
+	p.err = msg.err
+	if msg.err != nil {
+		return inventoryTickCmd()
+	}
+	cmds := []tea.Cmd{inventoryTickCmd()}
+	selected := p.selectedPane()
+	p.setAgents(msg.agents, selected, p.cursor)
+	for _, agent := range msg.agents {
+		if _, started := p.gitLookups[agent.Path]; agent.Path != "" && !started {
+			p.gitLookups[agent.Path] = nil
+			cmds = append(cmds, gitCmd(agent.Path))
+		}
+	}
+	if p.selectedPane() != selected {
+		p.resetPreview()
+		cmds = append(cmds, p.requestPreview())
+	}
+	return tea.Batch(cmds...)
+}
+
+func (p *picker) finishPreview(msg previewMsg) tea.Cmd {
+	p.previewBusy = false
+	if msg.pane != p.selectedPane() {
+		return p.requestPreview()
+	}
+	if msg.err != nil {
+		p.err = msg.err
+	} else if msg.content != p.preview {
+		p.preview = msg.content
+		p.err = nil
+	}
+	return previewTickCmd(p.inputMode)
 }
 
 func (p picker) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -340,12 +329,18 @@ func inputKey(msg tea.KeyPressMsg) (string, bool) {
 	if key.Text != "" {
 		return key.Text, true
 	}
-	// ponytail: modifiers are ignored; add explicit control-sequence mapping if
-	// full terminal key forwarding becomes necessary.
-	if unicode.IsPrint(key.Code) {
+	const textMods = tea.ModShift | tea.ModCapsLock | tea.ModNumLock | tea.ModScrollLock
+	if key.Mod&^textMods == 0 && unicode.IsPrint(key.Code) {
 		return string(key.Code), true
 	}
 	return "", false
+}
+
+func (p picker) gitDisplay(path string) string {
+	if info := p.gitLookups[path]; info != nil {
+		return *info
+	}
+	return ""
 }
 
 func (p *picker) enqueueInput(cmd tea.Cmd) tea.Cmd {
@@ -393,8 +388,6 @@ func (p *picker) setAgents(agents []Agent, selected string, oldCursor int) {
 		p.cursor = 0
 		return
 	}
-	// Pane IDs survive reordering and inventory refreshes. If a pane vanished,
-	// the clamped old index selects the nearest surviving row.
 	p.cursor = min(oldCursor, len(agents)-1)
 	for i, agent := range agents {
 		if agent.Pane == selected {
@@ -408,7 +401,6 @@ func (p *picker) scrollPreview(delta int) {
 	lines := previewLines(p.preview)
 	maxTop := max(0, len(lines)-p.bodyHeight())
 	if p.follow {
-		// Materialize the current bottom position before leaving follow mode.
 		p.previewTop = maxTop
 		p.follow = false
 	}
@@ -437,7 +429,7 @@ func (p picker) View() tea.View {
 		numberWidth = max(numberWidth, 2+len(strconv.Itoa(i+1)))
 		statusWidth = max(statusWidth, ansi.StringWidth(statusLabel(agent.Status)))
 		sessionWidth = max(sessionWidth, ansi.StringWidth(agent.Session))
-		gitWidth = max(gitWidth, ansi.StringWidth(p.git[agent.Path]))
+		gitWidth = max(gitWidth, ansi.StringWidth(p.gitDisplay(agent.Path)))
 		timeWidth = max(timeWidth, ansi.StringWidth(activeFor(agent.Started)))
 	}
 	numberWidth += 3
@@ -463,7 +455,7 @@ func (p picker) View() tea.View {
 			if title == "" {
 				title = "-"
 			}
-			entry = fit(number, numberWidth) + fit(agent.Session, sessionWidth) + fit(statusLabel(agent.Status), statusWidth) + fit(p.git[agent.Path], gitWidth) + fit(activeFor(agent.Started), timeWidth) + title
+			entry = fit(number, numberWidth) + fit(agent.Session, sessionWidth) + fit(statusLabel(agent.Status), statusWidth) + fit(p.gitDisplay(agent.Path), gitWidth) + fit(activeFor(agent.Started), timeWidth) + title
 		} else if len(visible) == 0 && row == 0 {
 			entry = "No registered agents"
 		}
@@ -521,8 +513,6 @@ func fit(value string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	// Truncate by display cells and terminate pane-provided styles before the
-	// surrounding UI is rendered.
 	value = ansi.Truncate(value, width, "") + reset
 	return value + strings.Repeat(" ", max(0, width-ansi.StringWidth(value)))
 }

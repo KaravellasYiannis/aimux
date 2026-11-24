@@ -1,6 +1,7 @@
 const routePollMs = 250
 const retryMs = 2000
 const pendingPollMs = 5000
+const refreshNow = 0
 
 export function trackPane({ data, ui }, runAimux) {
   const sessions = data.session
@@ -29,12 +30,11 @@ export function trackPane({ data, ui }, runAimux) {
 
   function track(family, id) {
     if (deleted.has(id)) return
-    if (!family.members.has(id)) family.members.set(id, { pending: new Set(), settled: new Set(), refreshAt: 0 })
+    if (!family.members.has(id)) family.members.set(id, { pending: new Set(), settled: new Set(), refreshAt: refreshNow })
     return family.members.get(id)
   }
 
-  function captureRoute() {
-    // The TUI can learn the parent of a resumed child after the route has opened.
+  function reconcileFamilyRoots() {
     for (const [root, family] of families) {
       const resolved = sessions.root(root)
       if (resolved === root) continue
@@ -47,7 +47,10 @@ export function trackPane({ data, ui }, runAimux) {
       families.set(resolved, target)
       if (visible === root) visible = resolved
     }
+  }
 
+  function captureRoute() {
+    reconcileFamilyRoots()
     const route = ui.router.current()
     let root
     if (route.type === "session" && route.sessionID !== "dummy" && !deleted.has(route.sessionID)) {
@@ -55,14 +58,12 @@ export function trackPane({ data, ui }, runAimux) {
       if (!deleted.has(resolved)) root = resolved
     }
 
-    // Tabs are shared across clients. Only this terminal's route admits a root.
     if (visible !== root && !families.get(visible)?.active) families.delete(visible)
     visible = root
     if (root && !families.has(root)) families.set(root, { active: false, members: new Map() })
     if (root) track(families.get(root), route.sessionID)
     for (const [id, family] of families) {
       track(family, id)
-      // shortcut: use TUI-known descendants; enumerate them via the client if full historical discovery is needed.
       for (const member of sessions.family(id)) track(family, member)
     }
   }
@@ -77,13 +78,12 @@ export function trackPane({ data, ui }, runAimux) {
     owner(id)?.members.delete(id)
   }
 
-  async function refresh(id, member) {
+  async function reconcilePendingRequests(id, member) {
     const generation = connection
-    const asks = new Set()
-    member.refresh = asks
+    const askedDuringSync = new Set()
+    member.askedDuringSync = askedDuringSync
     member.refreshAt = Infinity
     try {
-      // Use TUI data sync, which follows managed service reconnects.
       const pending = await Promise.all(["permission", "form"].map(async (kind) => {
         const source = sessions[kind]
         source.invalidate(id)
@@ -91,15 +91,15 @@ export function trackPane({ data, ui }, runAimux) {
         return (source.list(id) ?? []).map((request) => `${kind}:${request.id}`)
       }))
       if (closed || generation !== connection || owner(id)?.members.get(id) !== member) return
-      // A snapshot can race asks/replies delivered on the event stream.
-      member.pending = new Set([...pending.flat(), ...asks].filter((key) => !member.settled.has(key)))
+      if (member.refreshAt === refreshNow) return
+      member.pending = new Set([...pending.flat(), ...askedDuringSync].filter((key) => !member.settled.has(key)))
       if (member.pending.size) member.refreshAt = Math.min(member.refreshAt, Date.now() + pendingPollMs)
     } catch (error) {
       if (closed || generation !== connection || owner(id)?.members.get(id) !== member) return
       if (error?._tag === "SessionNotFoundError" && error.sessionID === id) remove(id)
       else member.refreshAt = Date.now() + retryMs
     } finally {
-      member.refresh = undefined
+      member.askedDuringSync = undefined
       if (!closed) tick()
     }
   }
@@ -121,7 +121,7 @@ export function trackPane({ data, ui }, runAimux) {
         continue
       }
       for (const [id, member] of family.members) {
-        if (!member.refresh && member.refreshAt <= Date.now()) void refresh(id, member)
+        if (!member.askedDuringSync && member.refreshAt <= Date.now()) void reconcilePendingRequests(id, member)
       }
     }
     hadActivity ||= blocked || running
@@ -144,7 +144,7 @@ export function trackPane({ data, ui }, runAimux) {
     if (type === "server.connected") {
       connection++
       for (const family of families.values()) {
-        for (const member of family.members.values()) member.refreshAt = 0
+        for (const member of family.members.values()) member.refreshAt = refreshNow
       }
     } else if (type === "session.created") {
       deleted.delete(eventData.sessionID)
@@ -158,8 +158,8 @@ export function trackPane({ data, ui }, runAimux) {
         remove(id)
       } else if (type.startsWith("session.execution.")) {
         hadActivity = true
-        // Interrupting a turn can remove a permission without a reply event.
-        if (type !== "session.execution.started" && member.pending.size) member.refreshAt = 0
+        const executionEnded = type !== "session.execution.started"
+        if (executionEnded && (member.pending.size || member.askedDuringSync)) member.refreshAt = refreshNow
       } else {
         const asked = type === "permission.asked" || type === "form.created"
         const kind = type.startsWith("permission.") ? "permission" : "form"
@@ -169,12 +169,12 @@ export function trackPane({ data, ui }, runAimux) {
         if (asked) {
           member.settled.delete(key)
           member.pending.add(key)
-          member.refresh?.add(key)
+          member.askedDuringSync?.add(key)
           member.refreshAt = Math.min(member.refreshAt, Date.now() + pendingPollMs)
         } else {
           member.settled.add(key)
           member.pending.delete(key)
-          member.refresh?.delete(key)
+          member.askedDuringSync?.delete(key)
         }
       }
     }
