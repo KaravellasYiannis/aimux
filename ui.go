@@ -144,6 +144,9 @@ func sendKeyCmd(pane, key string, literal bool) tea.Cmd {
 		args := []string{"send-keys", "-t", pane}
 		if literal {
 			args = append(args, "-l")
+			if strings.HasSuffix(key, ";") {
+				key = strings.TrimSuffix(key, ";") + `\;`
+			}
 		}
 		_, err := tmuxExec(append(args, key)...)
 		return inputMsg{pane: pane, err: err}
@@ -472,9 +475,18 @@ func (p picker) View() tea.View {
 		border, label = green, " INPUT "
 	}
 	innerWidth := max(0, p.width-2)
+	lines := previewLines(p.preview)
+	startLine := p.previewTop
+	if p.follow {
+		startLine = max(0, len(lines)-previewHeight)
+	}
 	preview := make([]string, previewHeight)
 	for row := range previewHeight {
-		preview[row] = border + "│" + reset + fit(p.previewLine(row, previewHeight), innerWidth) + border + "│" + reset
+		line := ""
+		if i := startLine + row; i < len(lines) {
+			line = lines[i]
+		}
+		preview[row] = border + "│" + reset + fit(line, innerWidth) + border + "│" + reset
 	}
 	top := fit(border+"┌─"+reset+bold+label+reset+border+strings.Repeat("─", max(0, p.width-ansi.StringWidth(label)-3))+"┐"+reset, p.width)
 	bottom := fit(border+"└"+strings.Repeat("─", innerWidth)+"┘"+reset, p.width)
@@ -486,19 +498,6 @@ func (p picker) View() tea.View {
 	view := tea.NewView(content)
 	view.AltScreen = true
 	return view
-}
-
-func (p picker) previewLine(row, height int) string {
-	lines := previewLines(p.preview)
-	start := p.previewTop
-	if p.follow {
-		start = max(0, len(lines)-height)
-	}
-	i := start + row
-	if i >= len(lines) {
-		return ""
-	}
-	return lines[i] + reset
 }
 
 func previewLines(preview string) []string {

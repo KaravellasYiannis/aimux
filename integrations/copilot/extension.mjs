@@ -10,13 +10,13 @@ import { follow } from "./state.mjs";
 const { TMUX, TMUX_PANE, SESSION_ID, AIMUX_BIN } = process.env;
 const inPane = Boolean(TMUX && /^%\d+$/.test(TMUX_PANE ?? ""));
 
-function socketPath() {
+function socketPath(sessionId) {
   const uid = process.getuid();
   const dir = join(tmpdir(), `aimux-copilot-${uid}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077)) return;
-  const key = createHash("sha256").update(JSON.stringify([TMUX, TMUX_PANE]));
+  const key = createHash("sha256").update(JSON.stringify([TMUX, TMUX_PANE, sessionId]));
   const path = join(dir, `${key.digest("hex").slice(0, 20)}.sock`);
   if (Buffer.byteLength(path) < 104) return path;
 }
@@ -36,11 +36,11 @@ function contact(path, sessionId = "") {
   });
 }
 
-async function notifyMatchingPaneLease() {
+async function notifySession() {
   const { sessionId, notification_type } = JSON.parse(readFileSync(0, "utf8"));
   if (notification_type !== "permission_prompt" || typeof sessionId !== "string" ||
       !sessionId || sessionId.length > 128) return;
-  const path = socketPath();
+  const path = socketPath(sessionId);
   if (!path) return;
 
   const deadline = Date.now() + 1500;
@@ -50,8 +50,8 @@ async function notifyMatchingPaneLease() {
   }
 }
 
-async function claimPane(onPrompt, isClosed) {
-  const path = socketPath();
+async function claimSession(onPrompt, isClosed) {
+  const path = socketPath(SESSION_ID);
   if (!path) return;
   const deadline = Date.now() + 2000;
   while (!isClosed() && Date.now() < deadline) {
@@ -95,11 +95,13 @@ async function claimPane(onPrompt, isClosed) {
 }
 
 function write(status) {
-  spawnSync(AIMUX_BIN || "aimux", status === "clear" ? ["clear"] : ["set", status], {
-    stdio: "ignore",
+  const { status: code, error, stderr } = spawnSync(AIMUX_BIN || "aimux", ["session", SESSION_ID, status], {
+    stdio: ["ignore", "ignore", "pipe"],
+    encoding: "utf8",
     timeout: 500,
     killSignal: "SIGKILL",
   });
+  if (code !== 0) return error?.message || stderr?.trim() || `exit status ${code}`;
 }
 
 function parentOf(pid) {
@@ -110,16 +112,25 @@ function parentOf(pid) {
 
 async function observe() {
   const { joinSession } = await import("@microsoft/copilot-sdk/extension");
-  if (!inPane) return joinSession();
+  if (!inPane || !SESSION_ID || SESSION_ID.length > 128) return joinSession();
 
-  let lease, observer, promptWaiting, closed, bufferedStatus, watchdog;
+  let lease, observer, promptWaiting, closed, desired, retry, watchdog;
+  const publish = () => {
+    if (!lease || !desired || closed) return;
+    const failure = write(desired);
+    if (failure && !retry) console.error(`aimux: status update failed; retrying: ${failure}`);
+    clearTimeout(retry);
+    retry = failure ? setTimeout(publish, 500).unref() : undefined;
+  };
   const close = () => {
     if (closed) return;
     closed = true;
     clearInterval(watchdog);
+    clearTimeout(retry);
     if (observer) {
       observer.stop();
-      if (lease) write("clear");
+      const failure = lease && write("clear");
+      if (failure) console.error(`aimux: could not clear session status: ${failure}`);
     }
     lease?.close();
   };
@@ -138,26 +149,26 @@ async function observe() {
     }, 250).unref();
   }
 
-  void claimPane(() => {
+  void claimSession(() => {
     if (observer) void observer.permissionPrompt();
     else promptWaiting = true;
   }, () => closed).then(claimed => {
     if (closed) return claimed?.close();
     lease = claimed;
-    if (lease && bufferedStatus) write(bufferedStatus);
+    publish();
   }).catch(() => {});
 
   const session = await joinSession();
   if (closed) return;
   observer = follow(session, status => {
-    if (lease) write(status);
-    else bufferedStatus = status;
+    desired = status;
+    publish();
   }, close);
   if (promptWaiting) void observer.permissionPrompt();
 }
 
 if (process.argv[2] === "--permission-prompt") {
-  if (inPane) await notifyMatchingPaneLease().catch(() => {});
+  if (inPane) await notifySession().catch(() => {});
 } else {
   await observe();
 }

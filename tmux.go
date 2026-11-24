@@ -13,6 +13,7 @@ import (
 )
 
 const commandTimeout = 2 * time.Second
+const visiblePane = "#{&&:#{pane_active},#{window_active_clients}}"
 
 type Agent struct {
 	Pane    string
@@ -88,8 +89,7 @@ func setAgent(status string) error {
 
 	command := changeStatus(pane, status)
 	if status == "done" {
-		const visible = "#{&&:#{pane_active},#{window_active_clients}}"
-		command = fmt.Sprintf("if-shell -F -t %s '%s' { %s } { %s }", pane, visible, changeStatus(pane, "idle"), command)
+		command = fmt.Sprintf("if-shell -F -t %s '%s' { %s } { %s }", pane, visiblePane, changeStatus(pane, "idle"), command)
 	}
 	return paneCondition(pane, "#{!:#{pane_dead}}", command)
 }
@@ -107,15 +107,13 @@ func clearAgent(pane string) error {
 	if !isPaneID(pane) || os.Getenv("TMUX") == "" {
 		return nil
 	}
-	_, err := tmuxExec("set-option", "-pu", "-t", pane, "@aimux_status", ";", "set-option", "-pu", "-t", pane, "@aimux_started")
+	_, err := tmuxExec("set-option", "-pu", "-t", pane, "@aimux_sessions", ";",
+		"set-option", "-pu", "-t", pane, "@aimux_status", ";", "set-option", "-pu", "-t", pane, "@aimux_started")
 	return err
 }
 
 func acknowledge(pane string) error {
-	if !isPaneID(pane) || os.Getenv("TMUX") == "" {
-		return nil
-	}
-	return paneCondition(pane, "#{==:#{@aimux_status},done}", changeStatus(pane, "idle"))
+	return updateSessionStatus(pane, "", "idle")
 }
 
 func paneCondition(pane, condition, command string) error {
