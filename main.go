@@ -15,8 +15,6 @@ func main() {
 	switch args[0] {
 	case "clear":
 		err = clearAgent(targetPane(args[1:]))
-	case "list":
-		err = runList(args[1:])
 	case "count":
 		err = runCount(args[1:])
 	case "acknowledge":
@@ -57,20 +55,6 @@ func targetPane(args []string) string {
 	}
 }
 
-func runList(args []string) error {
-	if len(args) != 0 {
-		usage()
-	}
-	agents, err := loadAgents()
-	if err != nil {
-		return err
-	}
-	for _, agent := range agents {
-		fmt.Printf("%s\t%s\t%s\t%s\n", agent.Pane, agent.Status, agent.Target, agent.Path)
-	}
-	return nil
-}
-
 func runCount(args []string) error {
 	if len(args) != 0 {
 		usage()
@@ -100,6 +84,6 @@ func agentStatus(status string) bool {
 
 func usage() {
 	fmt.Fprintln(os.Stderr,
-		"usage: aimux set working|blocked|idle|done | session ID working|blocked|idle|done|clear | clear [PANE] | acknowledge [PANE] | list | count | pick | toast [done|blocked] [PANE]")
+		"usage: aimux set working|blocked|idle|done | session ID working|blocked|idle|done|clear | clear [PANE] | acknowledge [PANE] | count | pick | toast [done|blocked] [PANE]")
 	os.Exit(2)
 }

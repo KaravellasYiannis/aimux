@@ -121,7 +121,6 @@ func TestTmux(t *testing.T) {
 			"set":         func() error { return setAgent("blocked") },
 			"clear":       func() error { return clearAgent(pane) },
 			"acknowledge": func() error { return acknowledge(pane) },
-			"list":        func() error { return runList(nil) },
 			"count":       func() error { return runCount(nil) },
 		} {
 			if err := run(); err == nil {

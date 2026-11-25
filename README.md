@@ -90,7 +90,7 @@ These transitions should be automatic and configured by hooks. A missing
 only `done` to `idle`; blocked panes stay blocked until the adapter observes
 that the request is no longer pending. Repeated reports don't reset the timer.
 Status commands report tmux failures with a nonzero exit code. In particular,
-`list` and `count` do not report an empty inventory when tmux is unreachable.
+`aimux count` does not report an empty inventory when tmux is unreachable.
 
 ### OpenCode
 
