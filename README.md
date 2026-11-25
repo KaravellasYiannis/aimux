@@ -1,13 +1,11 @@
 # aimux
 
-`aimux` is a tmux dashboard for coding agents. It lists registered agent panes,
-shows their status and elapsed time, previews their output, and can forward
-keyboard input to the selected pane.
+A tmux dashboard for coding agents: see their status, preview output, and jump
+to or type into a pane.
 
 ## Install
 
-Requires Go 1.27.1 or later and tmux. The popup and focus-hook configuration
-below has been tested with tmux 3.8.
+Requires Go 1.27.1+ and tmux (3.8+ for toasts).
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -28,10 +26,7 @@ set-hook -g 'pane-focus-in[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" acknow
 set-hook -g 'pane-died[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" clear \"#{hook_pane}\""'
 ```
 
-The dashboard, tmux tabs, and status-bar counts use yellow for working, red
-for blocked, and green for done. Idle stays neutral. Optional color-coded
-tabs appear when the active pane is registered. An asterisk marks the active
-window.
+### Optional: color-coded tabs
 
 ```txt
 set -gw automatic-rename on
@@ -46,36 +41,32 @@ set -g window-status-format '#[fg=default]#{E:@aimux_tab_name}'
 set -g window-status-current-format '#[fg=default]#{E:@aimux_tab_name}'
 ```
 
-Optional color-coded `[working blocked idle done]` status-bar counts, refreshed
-every second. If you already have a `status-right`, add the `#(...)` to it.
+### Optional: status counts
+
+Counts are ordered `[working blocked idle done]`. If you already use
+`status-right`, add the `#(...)` to it instead.
 
 ```txt
 set -g status-interval 1
 set -g status-right '#(~/.local/bin/aimux count)'
 ```
 
-Reload tmux with `tmux source-file` followed by the path to your config.
+### Optional: toasts
 
-### Toasts (tmux 3.8+)
-
-Run `aimux toast` for a green alert or `aimux toast blocked` for a red one.
-Both show the current pane's session and title without changing its agent status.
-
-To show alerts automatically when a background agent finishes or needs input:
+Show alerts for `done` and `blocked` panes in the most recently active tmux
+terminal, including across sessions. For a manual alert, run `aimux toast`.
 
 ```tmux
 set-hook -g @aimux-toast {
-    if-shell -F '#{&&:#{session_attached},#{!:#{&&:#{window_active},#{pane_active}}}}' {
-        run-shell -b '"$HOME/.local/bin/aimux" toast #{q:@aimux_status} #{hook_pane}'
-    }
+    run-shell -b '"$HOME/.local/bin/aimux" toast --notify #{q:@aimux_status} #{hook_pane}'
 }
 ```
 
+Reload with `tmux source-file <path-to-config>`.
+
 ## Agent Hooks
 
-Adapters must pass the agent's `TMUX` and `TMUX_PANE` environment. Without
-both, status writes are ignored rather than targeting another pane. Adapters
-report this lifecycle:
+Adapters use `TMUX` and `TMUX_PANE` to target the agent's pane.
 
 | Command | State |
 | --- | --- |
@@ -85,34 +76,11 @@ report this lifecycle:
 | `aimux set done` | Stopped with unobserved output |
 | `aimux clear` | Agent exited |
 
-These transitions should be automatic and configured by hooks. A missing
-`@aimux_status` means the pane is not registered. `aimux acknowledge` changes
-only `done` to `idle`; blocked panes stay blocked until the adapter observes
-that the request is no longer pending. Repeated reports don't reset the timer.
-Status commands report tmux failures with a nonzero exit code. In particular,
-`aimux count` does not report an empty inventory when tmux is unreachable.
-
-### OpenCode
-
-Use the [OpenCode V2 terminal plugin](integrations/opencode/README.md). It
-tracks the sessions shown in the local TUI, not all activity on the shared
-server. Pending permission requests and questions take precedence over
-working state.
-
-### GitHub Copilot CLI
-
-Use the [Copilot hook and extension](integrations/copilot/README.md). The
-extension tracks outstanding dialog IDs and uses the permission-prompt hook to
-distinguish actual permission dialogs from automatically allowed tools.
-
-### Codex CLI
-
-Install [the Codex hooks](integrations/codex/hooks.json) as
-`~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json` if set). If that file already
-exists, merge the entries into its `hooks` object. In Codex, open `/hooks` to
-review and trust the aimux hooks; Codex skips untrusted hooks. They register
-sessions, report work and permission prompts, mark stops and interrupts as
-done, and clear the pane on session end.
+- **OpenCode:** [Install the V2 terminal plugin](integrations/opencode/README.md).
+- **Copilot CLI:** [Install the hook and extension](integrations/copilot/README.md).
+- **Codex CLI:** Install [the hooks](integrations/codex/hooks.json) as
+  `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`). If the file already exists,
+  merge the entries into its `hooks` object. Trust them in `/hooks`.
 
 ## Controls
 

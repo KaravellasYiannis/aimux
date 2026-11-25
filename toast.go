@@ -16,6 +16,10 @@ func runToast(args []string) error {
 		showToast(args[1], args[2])
 		return nil
 	}
+	notify := len(args) > 0 && args[0] == "--notify"
+	if notify {
+		args = args[1:]
+	}
 	status, pane := "done", localPane()
 	if len(args) > 0 {
 		status = args[0]
@@ -33,16 +37,27 @@ func runToast(args []string) error {
 	if err != nil {
 		return fmt.Errorf("cannot find pane %s", pane)
 	}
+	target := strings.TrimSpace(string(session)) + ":"
+	if notify {
+		clients, err := tmuxExec("list-clients", "-O", "activity", "-f", "#{!:#{client_control_mode}}", "-F", "#{pane_id}")
+		if err != nil {
+			return err
+		}
+		target, _, _ = strings.Cut(string(clients), "\n")
+		if target == "" || target == pane {
+			return nil
+		}
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	const width = "44"
-	_, err = tmuxExec("new-pane", "-dA", "-t", strings.TrimSpace(string(session))+":", "-B", "none",
+	_, err = tmuxExec("new-pane", "-dA", "-t", target, "-B", "none",
 		"-x", width, "-y", "6", "-X", "#{e|/|:#{e|-|:#{window_width},"+width+"},2}", "-Y", "80%",
 		self, "toast", "--render", status, pane)
 	if err != nil {
-		return fmt.Errorf("cannot open floating pane (requires tmux 3.8 or later)")
+		return fmt.Errorf("cannot open floating pane (requires tmux 3.8 or later): %w", err)
 	}
 	return nil
 }

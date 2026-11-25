@@ -59,6 +59,15 @@ func TestTmux(t *testing.T) {
 	t.Setenv("TMUX", socket+",0,0")
 	t.Setenv("TMUX_PANE", pane)
 
+	t.Run("automatic toast does nothing without an attached terminal", func(t *testing.T) {
+		if err := runToast([]string{"--notify", "blocked", pane}); err != nil {
+			t.Fatal(err)
+		}
+		if got := tmux(t, "list-panes", "-a", "-F", "#{pane_id}"); got != pane {
+			t.Fatalf("toast created a pane without a terminal: %q", got)
+		}
+	})
+
 	t.Run("paste isolates concurrent copies and semicolons stay literal", func(t *testing.T) {
 		tmux(t, "set-hook", "-g", "after-load-buffer", `set-buffer "other client copy"`)
 		if msg := pasteCmd(pane, "dashboard text")().(inputMsg); msg.err != nil {
