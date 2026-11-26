@@ -3,6 +3,10 @@
 A tmux dashboard for coding agents: see their status, preview output, and jump
 to or type into a pane.
 
+![The aimux picker listing OpenCode sessions and previewing a completed task](assets/aimux-picker.png)
+
+https://github.com/user-attachments/assets/714ed83b-9ebe-4e94-a011-c44cdf0ade37
+
 ## Install
 
 Requires Go 1.27.1+ and tmux (3.8+ for toasts).
@@ -28,15 +32,16 @@ set-hook -g 'pane-died[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" clear \"#{
 
 ### Optional: color-coded tabs
 
+![Neovim in tmux with green, red, gray, and yellow tabs for agent states](assets/aimux-nvim.png)
+
 ```txt
 set -gw automatic-rename on
 set -g window-status-separator ' '
 set -g window-status-current-style none
 set -gw @aimux_tab_bg '#{?#{==:#{@aimux_status},working},yellow,#{?#{==:#{@aimux_status},blocked},red,#{?#{==:#{@aimux_status},done},green,brightblack}}}'
 set -gw @aimux_tab_fg '#{?#{==:#{E:@aimux_tab_bg},brightblack},brightwhite,black}'
-set -gw @aimux_agent_name '#{&&:#{@aimux_status},#{&&:#{!:#{pane_dead}},#{!:#{m:docker*,#{pane_current_command}}}}}'
+set -gw @aimux_agent_name '#{&&:#{@aimux_status},#{!:#{pane_dead}}}'
 set -gw @aimux_tab_name '#{?automatic-rename,#{?#{E:@aimux_agent_name},#[push-default]#[fg=#{E:@aimux_tab_fg}#,bg=#{E:@aimux_tab_bg}]#I:#{b;qh:pane_current_path}#{?window_active,*, }#[default]#[pop-default],#I:#{s/[#]/\0\0/:#{E:automatic-rename-format}}#{?window_active,*, }},#I:#W#{?window_active,*, }}'
-set -gw automatic-rename-format '#{?#{m:docker*,#{pane_current_command}},@#{b:pane_current_path}@,#{?#{&&:#{!:#{E:@aimux_agent_name}},#{m:*ssh*,#{pane_current_command}}},@#{b:pane_current_path},#{b:pane_current_path}}}'
 set -g window-status-format '#[fg=default]#{E:@aimux_tab_name}'
 set -g window-status-current-format '#[fg=default]#{E:@aimux_tab_name}'
 ```
@@ -46,6 +51,8 @@ set -g window-status-current-format '#[fg=default]#{E:@aimux_tab_name}'
 Counts are ordered `[working blocked idle done]`. If you already use
 `status-right`, add the `#(...)` to it instead.
 
+![Live tmux status bar with green done, red blocked, gray idle, and yellow working tabs, and aimux counts of 1 working, 1 blocked, 4 idle, and 1 done](assets/aimux-status-bar.png)
+
 ```txt
 set -g status-interval 1
 set -g status-right '#(~/.local/bin/aimux count)'
@@ -54,16 +61,18 @@ set -g status-right '#(~/.local/bin/aimux count)'
 ### Optional: toasts
 
 Show alerts for `done` and `blocked` panes in the most recently active tmux
-terminal, including across sessions. For a manual alert, run `aimux toast`.
+terminal, including across sessions.
 
-```tmux
+![A green aimux toast announcing that an OpenCode task has finished](assets/aimux-toast.png)
+
+```sh
 set-hook -g @aimux-toast {
     run-shell -b '"$HOME/.local/bin/aimux" toast --notify #{q:@aimux_status} #{hook_pane}'
 }
 ```
 
-Reload with `tmux source-file <path-to-config>`.
-
+> [!note]
+> Completely restart the tmux server for all the changes to take effect
 ## Agent Hooks
 
 Adapters use `TMUX` and `TMUX_PANE` to target the agent's pane.
@@ -95,3 +104,6 @@ Adapters use `TMUX` and `TMUX_PANE` to target the agent's pane.
 | `i` | Forward input to the pane |
 | `Esc` | Leave input mode, or quit if already in the dashboard |
 | `q` / `Ctrl+c` | Quit the dashboard when not in input mode |
+
+In input mode, use the arrow keys and `Enter` to answer a blocked agent's
+question without leaving the picker.
