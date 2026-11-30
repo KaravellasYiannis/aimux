@@ -84,6 +84,6 @@ func agentStatus(status string) bool {
 
 func usage() {
 	fmt.Fprintln(os.Stderr,
-		"usage: aimux set working|blocked|idle|done | session ID working|blocked|idle|done|clear | clear [PANE] | acknowledge [PANE] | count | pick | toast [--notify] [done|blocked] [PANE]")
+		"usage: aimux set working|blocked|idle|done | session ID working|blocked|idle|done|clear | clear [PANE] | acknowledge [PANE] | count | pick | toast [--force] [done|blocked] [PANE]")
 	os.Exit(2)
 }

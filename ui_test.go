@@ -59,9 +59,11 @@ func TestTmux(t *testing.T) {
 	t.Setenv("TMUX", socket+",0,0")
 	t.Setenv("TMUX_PANE", pane)
 
-	t.Run("automatic toast does nothing without an attached terminal", func(t *testing.T) {
-		if err := runToast([]string{"--notify", "blocked", pane}); err != nil {
-			t.Fatal(err)
+	t.Run("toast does nothing without an attached terminal", func(t *testing.T) {
+		for _, args := range [][]string{{"blocked", pane}, {"--force", "blocked", pane}} {
+			if err := runToast(args); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if got := tmux(t, "list-panes", "-a", "-F", "#{pane_id}"); got != pane {
 			t.Fatalf("toast created a pane without a terminal: %q", got)

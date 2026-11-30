@@ -16,8 +16,8 @@ func runToast(args []string) error {
 		showToast(args[1], args[2])
 		return nil
 	}
-	notify := len(args) > 0 && args[0] == "--notify"
-	if notify {
+	force := len(args) > 0 && args[0] == "--force"
+	if force {
 		args = args[1:]
 	}
 	status, pane := "done", localPane()
@@ -33,20 +33,17 @@ func runToast(args []string) error {
 	if !isPaneID(pane) {
 		return fmt.Errorf("run inside tmux or pass a pane ID (such as %%3)")
 	}
-	session, err := tmuxExec("display-message", "-p", "-t", pane, "#{session_id}")
-	if err != nil {
+	source, err := tmuxExec("display-message", "-p", "-t", pane, "#{pane_id}")
+	if err != nil || strings.TrimSpace(string(source)) != pane {
 		return fmt.Errorf("cannot find pane %s", pane)
 	}
-	target := strings.TrimSpace(string(session)) + ":"
-	if notify {
-		clients, err := tmuxExec("list-clients", "-O", "activity", "-f", "#{!:#{client_control_mode}}", "-F", "#{pane_id}")
-		if err != nil {
-			return err
-		}
-		target, _, _ = strings.Cut(string(clients), "\n")
-		if target == "" || target == pane {
-			return nil
-		}
+	clients, err := tmuxExec("list-clients", "-O", "activity", "-f", "#{!:#{client_control_mode}}", "-F", "#{pane_id}")
+	if err != nil {
+		return err
+	}
+	target, _, _ := strings.Cut(string(clients), "\n")
+	if target == "" || (!force && target == pane) {
+		return nil
 	}
 	self, err := os.Executable()
 	if err != nil {

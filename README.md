@@ -61,13 +61,15 @@ set -g status-right '#(~/.local/bin/aimux count)'
 ### Optional: toasts
 
 Show alerts for `done` and `blocked` panes in the most recently active tmux
-terminal, including across sessions.
+terminal, including across sessions. By default, alerts are skipped when that
+terminal is focused on the pane that triggered the toast. Add `--force` after
+`toast` to show alerts even on the focused pane.
 
 ![A green aimux toast announcing that an OpenCode task has finished](assets/aimux-toast.png)
 
 ```sh
 set-hook -g @aimux-toast {
-    run-shell -b '"$HOME/.local/bin/aimux" toast --notify #{q:@aimux_status} #{hook_pane}'
+    run-shell -b '"$HOME/.local/bin/aimux" toast --force #{?#{==:#{@aimux_status},blocked},blocked,done} #{hook_pane}'
 }
 ```
 

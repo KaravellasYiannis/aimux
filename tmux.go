@@ -89,7 +89,7 @@ func setAgent(status string) error {
 
 	command := changeStatus(pane, status)
 	if status == "done" {
-		command = fmt.Sprintf("if-shell -F -t %s '%s' { %s } { %s }", pane, visiblePane, changeStatus(pane, "idle"), command)
+		command = fmt.Sprintf("if-shell -F -t %s '%s' { %s%s } { %s }", pane, visiblePane, changeStatus(pane, "idle"), toastHook(pane), command)
 	}
 	return paneCondition(pane, "#{!:#{pane_dead}}", command)
 }
@@ -97,10 +97,14 @@ func setAgent(status string) error {
 func changeStatus(pane, status string) string {
 	notify := ""
 	if status == "blocked" || status == "done" {
-		notify = fmt.Sprintf(" ; if-shell -F -t %[1]s '#{@aimux-toast}' { set-hook -E -t %[1]s @aimux-toast }", pane)
+		notify = toastHook(pane)
 	}
 	return fmt.Sprintf("if-shell -F -t %[1]s '#{!=:#{@aimux_status},%[2]s}' { set-option -p -t %[1]s @aimux_started %[3]d ; set-option -p -t %[1]s @aimux_status %[2]s%[4]s }",
 		pane, status, time.Now().UnixMilli(), notify)
+}
+
+func toastHook(pane string) string {
+	return fmt.Sprintf(" ; if-shell -F -t %[1]s '#{@aimux-toast}' { set-hook -E -t %[1]s @aimux-toast }", pane)
 }
 
 func clearAgent(pane string) error {

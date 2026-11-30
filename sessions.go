@@ -41,9 +41,8 @@ func updateSessionStatus(pane, id, status string) error {
 			}
 		}
 
-		// Compare the snapshot inside tmux so simultaneous session writers never lose updates.
-		condition := fmt.Sprintf("#{==:%s,%s}", "#{@aimux_sessions}", current)
-		var command string
+		snapshotMatches := fmt.Sprintf("#{==:%s,%s}", "#{@aimux_sessions}", current)
+		var command, notify string
 		switch {
 		case id == "" && current == "":
 			command = fmt.Sprintf("if-shell -F -t %s '#{==:#{@aimux_status},done}' { %s }", pane, changeStatus(pane, "idle"))
@@ -61,22 +60,23 @@ func updateSessionStatus(pane, id, status string) error {
 		default:
 			_, registered := sessions[id]
 			next := status
-			// Pane focus only tells us which Copilot session is visible when there is just one.
-			if status == "done" && (len(sessions) == 0 || (len(sessions) == 1 && registered)) {
-				condition = fmt.Sprintf("#{&&:%s,#{==:%s,%s}}", condition, visiblePane, fields[2])
+			canAcknowledgeOnFocus := status == "done" && (len(sessions) == 0 || (len(sessions) == 1 && registered))
+			if canAcknowledgeOnFocus {
+				snapshotMatches = fmt.Sprintf("#{&&:%s,#{==:%s,%s}}", snapshotMatches, visiblePane, fields[2])
 				if fields[2] == "1" {
 					next = "idle"
+					notify = toastHook(pane)
 				}
 			}
 			sessions[id] = next
 		}
 		if registering {
-			condition = fmt.Sprintf("#{&&:%s,#{!:#{pane_dead}}}", condition)
+			snapshotMatches = fmt.Sprintf("#{&&:%s,#{!:#{pane_dead}}}", snapshotMatches)
 		}
 		if command == "" {
-			command = sessionStatusCommand(pane, sessions)
+			command = sessionStatusCommand(pane, sessions) + notify
 		}
-		out, err = tmuxExec("if-shell", "-F", "-t", pane, condition,
+		out, err = tmuxExec("if-shell", "-F", "-t", pane, snapshotMatches,
 			fmt.Sprintf("%s ; display-message -p -t %s applied", command, pane))
 		if err != nil || strings.TrimSpace(string(out)) == "applied" {
 			return err
