@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+type sessionState struct {
+	Status string
+	View   string `json:",omitempty"`
+}
+
+func (s *sessionState) UnmarshalJSON(raw []byte) error {
+	if raw[0] == '"' {
+		return json.Unmarshal(raw, &s.Status)
+	}
+	type state sessionState
+	return json.Unmarshal(raw, (*state)(s))
+}
+
 func updateSessionStatus(pane, id, status string) error {
 	if !isPaneID(pane) || os.Getenv("TMUX") == "" {
 		return nil
@@ -30,7 +43,7 @@ func updateSessionStatus(pane, id, status string) error {
 			return nil
 		}
 		current := fields[3]
-		sessions := map[string]string{}
+		sessions := map[string]sessionState{}
 		if current != "" {
 			raw, err := base64.RawURLEncoding.DecodeString(current)
 			if err != nil {
@@ -42,39 +55,63 @@ func updateSessionStatus(pane, id, status string) error {
 		}
 
 		snapshotMatches := fmt.Sprintf("#{==:%s,%s}", "#{@aimux_sessions}", current)
-		var command, notify string
+		var command string
+		var notify bool
+		entry, registered := sessions[id]
+		visible := fields[2] == "1"
 		switch {
 		case id == "" && current == "":
 			command = fmt.Sprintf("if-shell -F -t %s '#{==:#{@aimux_status},done}' { %s }", pane, changeStatus(pane, "idle"))
-		case id == "":
-			for key, state := range sessions {
-				if state == "done" {
-					sessions[key] = "idle"
+		case id == "" && status == "seen":
+			for key, entry := range sessions {
+				if entry.Status == "done" {
+					entry.Status = "idle"
+					sessions[key] = entry
 				}
 			}
+		case id == "":
+			var selected string
+			for key, entry := range sessions {
+				if entry.View == "foreground" || (len(sessions) == 1 && entry.View == "") {
+					if selected != "" {
+						return nil
+					}
+					selected = key
+				}
+			}
+			entry := sessions[selected]
+			if entry.Status != "done" {
+				return nil
+			}
+			entry.Status = "idle"
+			sessions[selected] = entry
 		case status == "clear":
-			if _, ok := sessions[id]; !ok {
+			if !registered {
 				return nil
 			}
 			delete(sessions, id)
-		default:
-			_, registered := sessions[id]
-			next := status
-			canAcknowledgeOnFocus := status == "done" && (len(sessions) == 0 || (len(sessions) == 1 && registered))
-			if canAcknowledgeOnFocus {
-				snapshotMatches = fmt.Sprintf("#{&&:%s,#{==:%s,%s}}", snapshotMatches, visiblePane, fields[2])
-				if fields[2] == "1" {
-					next = "idle"
-					notify = toastHook(pane)
-				}
+		case status == "foreground" || status == "background":
+			entry.View = status
+			if entry.Status == "" {
+				entry.Status = "idle"
 			}
-			sessions[id] = next
+		default:
+			entry.Status = status
 		}
 		if registering {
+			if entry.Status == "done" && (entry.View == "foreground" ||
+				(entry.View == "" && (len(sessions) == 0 || (len(sessions) == 1 && registered)))) {
+				snapshotMatches = fmt.Sprintf("#{&&:%s,#{==:%s,%s}}", snapshotMatches, visiblePane, fields[2])
+				if visible {
+					entry.Status = "idle"
+					notify = status == "done"
+				}
+			}
+			sessions[id] = entry
 			snapshotMatches = fmt.Sprintf("#{&&:%s,#{!:#{pane_dead}}}", snapshotMatches)
 		}
 		if command == "" {
-			command = sessionStatusCommand(pane, sessions) + notify
+			command = sessionStatusCommand(pane, sessions, notify)
 		}
 		out, err = tmuxExec("if-shell", "-F", "-t", pane, snapshotMatches,
 			fmt.Sprintf("%s ; display-message -p -t %s applied", command, pane))
@@ -85,16 +122,21 @@ func updateSessionStatus(pane, id, status string) error {
 	return fmt.Errorf("session status for pane %s kept changing", pane)
 }
 
-func sessionStatusCommand(pane string, sessions map[string]string) string {
+func sessionStatusCommand(pane string, sessions map[string]sessionState, notify bool) string {
 	if len(sessions) == 0 {
 		return fmt.Sprintf("set-option -pu -t %[1]s @aimux_sessions ; set-option -pu -t %[1]s @aimux_status ; set-option -pu -t %[1]s @aimux_started", pane)
 	}
 	priority := []string{"idle", "done", "working", "blocked"}
 	top := 0
-	for _, status := range sessions {
-		top = max(top, slices.Index(priority, status))
+	for _, entry := range sessions {
+		top = max(top, slices.Index(priority, entry.Status))
 	}
 	raw, _ := json.Marshal(sessions)
+	status := priority[top]
+	change := changeStatus(pane, status)
+	if notify && (status == "idle" || status == "working") {
+		change += toastHook(pane)
+	}
 	return fmt.Sprintf("set-option -p -t %s @aimux_sessions %s ; %s", pane,
-		base64.RawURLEncoding.EncodeToString(raw), changeStatus(pane, priority[top]))
+		base64.RawURLEncoding.EncodeToString(raw), change)
 }

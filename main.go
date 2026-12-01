@@ -23,7 +23,7 @@ func main() {
 		err = runSet(args[1:])
 	case "session":
 		if len(args) != 3 || args[1] == "" || len(args[1]) > 128 ||
-			(!agentStatus(args[2]) && args[2] != "clear") {
+			(!agentStatus(args[2]) && args[2] != "clear" && args[2] != "foreground" && args[2] != "background") {
 			usage()
 		}
 		err = updateSessionStatus(localPane(), args[1], args[2])
@@ -84,6 +84,6 @@ func agentStatus(status string) bool {
 
 func usage() {
 	fmt.Fprintln(os.Stderr,
-		"usage: aimux set working|blocked|idle|done | session ID working|blocked|idle|done|clear | clear [PANE] | acknowledge [PANE] | count | pick | toast [--force] [done|blocked] [PANE]")
+		"usage: aimux set working|blocked|idle|done | session ID working|blocked|idle|done|foreground|background|clear | clear [PANE] | acknowledge [PANE] | count | pick | toast [--force] [done|blocked] [PANE]")
 	os.Exit(2)
 }

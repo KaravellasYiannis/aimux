@@ -114,10 +114,17 @@ async function observe() {
   const { joinSession } = await import("@microsoft/copilot-sdk/extension");
   if (!inPane || !SESSION_ID || SESSION_ID.length > 128) return joinSession();
 
-  let lease, observer, promptWaiting, closed, desired, retry, watchdog;
+  let lease, observer, promptWaiting, closed, retry, watchdog;
+  const pending = {};
   const publish = () => {
-    if (!lease || !desired || closed) return;
-    const failure = write(desired);
+    if (!lease || closed) return;
+    let failure;
+    for (const kind of ["view", "status"]) {
+      if (!pending[kind]) continue;
+      failure = write(pending[kind]);
+      if (failure) break;
+      delete pending[kind];
+    }
     if (failure && !retry) console.error(`aimux: status update failed; retrying: ${failure}`);
     clearTimeout(retry);
     retry = failure ? setTimeout(publish, 500).unref() : undefined;
@@ -160,8 +167,24 @@ async function observe() {
 
   const session = await joinSession();
   if (closed) return;
+  // shortcut: use the private connection until the extension API exposes foreground changes.
+  const connection = session.connection;
+  let viewKnown = false;
+  const select = foreground => {
+    viewKnown = true;
+    pending.view = foreground ? "foreground" : "background";
+    publish();
+  };
+  connection?.onNotification?.("session.lifecycle", ({ type, sessionId }) => {
+    if (sessionId === SESSION_ID && (type === "session.foreground" || type === "session.background")) {
+      select(type === "session.foreground");
+    }
+  });
+  connection?.sendRequest?.("session.getForeground", {}).then(({ sessionId }) => {
+    if (!viewKnown) select(sessionId === SESSION_ID);
+  }).catch(() => {});
   observer = follow(session, status => {
-    desired = status;
+    pending.status = status;
     publish();
   }, close);
   if (promptWaiting) void observer.permissionPrompt();

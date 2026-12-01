@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -190,5 +191,34 @@ func TestTmux(t *testing.T) {
 		if got := tmux(t, "show-options", "-pqv", "-t", pane, "@aimux_sessions"); got != "" {
 			t.Fatalf("pane clear left session state: %q", got)
 		}
+		legacy := base64.RawURLEncoding.EncodeToString([]byte(`{"A":"done","B":"done"}`))
+		tmux(t, "set-option", "-p", "-t", pane, "@aimux_sessions", legacy)
+		set("A", "foreground")
+		set("B", "foreground")
+		before := tmux(t, "show-options", "-pqv", "-t", pane, "@aimux_sessions")
+		if err := acknowledge(pane); err != nil {
+			t.Fatal(err)
+		}
+		if got := tmux(t, "show-options", "-pqv", "-t", pane, "@aimux_sessions"); got != before {
+			t.Fatal("focus acknowledged a session while selection was ambiguous")
+		}
+		set("B", "background")
+		if err := acknowledge(pane); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus("done")
+		set("A", "background")
+		set("B", "foreground")
+		wantStatus("done") // Selecting B in a detached window does not acknowledge it.
+		if err := acknowledge(pane); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus("idle")
+
+		set("A", "done")
+		if err := updateSessionStatus(pane, "", "seen"); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus("idle")
 	})
 }

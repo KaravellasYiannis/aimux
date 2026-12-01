@@ -293,7 +293,7 @@ func (p picker) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+s":
 		if before != "" && p.agents[p.cursor].Status == "done" {
 			return p, func() tea.Msg {
-				return acknowledge(before)
+				return updateSessionStatus(before, "", "seen")
 			}
 		}
 	case "enter":

@@ -20,8 +20,9 @@ confirms a real prompt. The extension then queries the pending request IDs and
 removes each as Copilot resolves it. Automatic permission decisions do not
 count as `blocked`. The integration never sends an approval or logs prompts.
 
-Use one interactive Copilot instance per pane. The extension clears state on
-ordinary exit and session replacement, and on Linux it also detects when its
+Use one interactive Copilot instance per pane. Only the selected session's
+completion is acknowledged on focus (verified with Copilot CLI 1.0.117).
+The extension clears state on ordinary exit and detects when its Linux
 launcher dies. Force-killing the extension itself can leave stale state until
 the pane is closed or `aimux clear` is run. If the Copilot sandbox blocks
 the notification hook from reaching the extension's local socket, approval
