@@ -68,6 +68,14 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 		!strings.Contains(styled, dim+"○"+reset+" "+titleColor("%0")+"Idle agent"+reset) {
 		t.Fatalf("missing title-row markers or foreground colors on the selected row:\n%s", wide)
 	}
+	listWidth, _, _, _ := p.panelSizes()
+	for _, line := range strings.Split(styled, "\n")[3:5] {
+		list, _, _ := strings.Cut(line, dim+"│")
+		if ansi.StringWidth(list) != listWidth+1 || !strings.HasSuffix(list, " "+reset) ||
+			strings.LastIndex(list, selected) < strings.LastIndex(strings.TrimSuffix(list, reset), reset) {
+			t.Fatalf("selection background must reach the preview border: %q", line)
+		}
+	}
 
 	model, _ := p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
 	p = model.(picker)
@@ -123,14 +131,88 @@ func TestPickerClickSelectsVisibleAgent(t *testing.T) {
 	if view.OnMouse(click(40, 2)) != nil {
 		t.Fatal("clicking the preview selected an agent")
 	}
-	cmd := view.OnMouse(click(4, 2))
+	listWidth, _, _, _ := p.panelSizes()
+	cmd := view.OnMouse(click(listWidth, 2))
 	if cmd == nil {
-		t.Fatal("clicking a visible details row did not select its agent")
+		t.Fatal("clicking the right edge of a visible details row did not select its agent")
 	}
 	model, capture := p.Update(cmd())
 	p = model.(picker)
 	if p.selectedPane() != "%1" || p.preview != "" || capture == nil {
 		t.Fatalf("click should select the second pane and refresh its preview, got %q", p.selectedPane())
+	}
+}
+
+func TestPickerWorkingSweep(t *testing.T) {
+	p := newPicker()
+	p.width = 90
+	agents := []Agent{
+		{Pane: "%0", Status: "working", Session: "app", Title: "界👩‍💻 selected"},
+		{Pane: "%1", Status: "working", Session: "app", Title: "Other working agent"},
+		{Pane: "%2", Status: "idle", Session: "app", Title: "Idle agent"},
+	}
+	model, _ := p.Update(inventoryMsg{agents: agents})
+	p = model.(picker)
+	if !p.sweepPending {
+		t.Fatal("visible working agents did not start the sweep")
+	}
+	model, cmd := p.Update(sweepTick(time.UnixMilli(1400)))
+	p = model.(picker)
+	if cmd == nil || !p.sweepPending {
+		t.Fatal("the sweep did not schedule its next frame")
+	}
+	width, _, _, _ := p.panelSizes()
+	lines := strings.Split(p.View().Content, "\n")
+	selectedPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 96, G: 96, B: 96}).String()
+	workingPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 72, G: 72, B: 72}).String()
+	for i, peak := range []string{selectedPeak, selectedPeak, workingPeak, workingPeak} {
+		list, preview, _ := strings.Cut(lines[3+i], dim+"│")
+		if !strings.HasSuffix(list, " "+reset) || ansi.StringWidth(list) != width+1 ||
+			!strings.Contains(list, peak) || strings.Contains(preview, peak) {
+			t.Fatalf("row %d: sweep must cover the list and stop before the preview: %q", i, lines[3+i])
+		}
+		if i < 2 && !strings.HasPrefix(list, selected) {
+			t.Fatalf("row %d: sweep lost the selection background: %q", i, list)
+		}
+	}
+	if !strings.HasPrefix(ansi.Strip(lines[3]), "› ") || !strings.Contains(ansi.Strip(lines[3]), agents[0].Title) ||
+		!strings.Contains(lines[3], titleColor("%0")) || strings.Contains(lines[7], "\x1b[48;") {
+		t.Fatal("sweep changed the selection marker, title, foreground, or idle row")
+	}
+
+	p.sweepAt = time.UnixMilli(2100)
+	for _, line := range strings.Split(p.View().Content, "\n")[5:7] {
+		list, _, _ := strings.Cut(line, dim+"│")
+		lastColor := strings.LastIndex(list, "\x1b[48;")
+		if lastColor < 0 || !strings.HasPrefix(list[lastColor:], workingPeak) {
+			t.Fatalf("the sweep should reach the cell beside the preview border: %q", list)
+		}
+	}
+
+	p.sweepAt = time.UnixMilli(0)
+	base := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 44, G: 44, B: 44}).String()
+	for _, line := range strings.Split(p.View().Content, "\n")[5:7] {
+		list, _, _ := strings.Cut(line, dim+"│")
+		if !strings.HasPrefix(list, base) || !strings.HasSuffix(list, " "+reset) || strings.Contains(list, "\x1b[49m") {
+			t.Fatalf("the working block must stay tinted between passes, including padding: %q", list)
+		}
+	}
+
+	model, _ = p.Update(tea.WindowSizeMsg{Width: 90, Height: 3})
+	p = model.(picker)
+	model, cmd = p.Update(sweepTick(time.UnixMilli(1450)))
+	p = model.(picker)
+	if cmd != nil || p.sweepPending || !p.sweepAt.IsZero() {
+		t.Fatal("a pending tick kept animating offscreen rows")
+	}
+	model, cmd = p.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
+	p = model.(picker)
+	if cmd == nil || !p.sweepPending {
+		t.Fatal("showing working rows did not restart the sweep")
+	}
+	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	if !model.(picker).sweepAt.IsZero() {
+		t.Fatal("the attention filter left hidden working rows animating")
 	}
 }
 

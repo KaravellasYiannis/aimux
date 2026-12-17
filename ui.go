@@ -23,14 +23,15 @@ const (
 )
 
 var (
-	selected    = ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 60, G: 60, B: 60}).String()
-	titleColors = [...]ansi.RGBColor{
-		{R: 228, G: 214, B: 103},
-		{R: 220, G: 159, B: 199},
-		{R: 170, G: 163, B: 219},
-		{R: 125, G: 204, B: 212},
-		{R: 242, G: 156, B: 116},
-		{R: 145, G: 175, B: 229},
+	selectedBackground = ansi.RGBColor{R: 60, G: 60, B: 60}
+	selected           = ansi.Style{}.BackgroundColor(selectedBackground).String()
+	titleColors        = [...]ansi.RGBColor{
+		{R: 223, G: 216, B: 165},
+		{R: 217, G: 185, B: 206},
+		{R: 193, G: 188, B: 220},
+		{R: 173, G: 209, B: 213},
+		{R: 227, G: 187, B: 168},
+		{R: 180, G: 196, B: 223},
 	}
 	workingFrames = [...]string{"◐", "◓", "◑", "◒"}
 )
@@ -51,6 +52,10 @@ type picker struct {
 	inputBusy                      bool
 	inputQueue                     []tea.Cmd
 
+	background   ansi.RGBColor
+	sweepAt      time.Time
+	sweepPending bool
+
 	err error
 }
 
@@ -60,6 +65,7 @@ type inventoryMsg struct {
 }
 
 type selectAgentMsg string
+type sweepTick time.Time
 
 type (
 	inventoryTick struct{}
@@ -95,10 +101,15 @@ func pick() error {
 
 func newPicker() picker {
 	home, _ := os.UserHomeDir()
-	return picker{width: 100, height: 24, home: home, gitLookups: map[string]*GitInfo{}, follow: true}
+	return picker{
+		width: 100, height: 24, home: home, gitLookups: map[string]*GitInfo{}, follow: true,
+		background: ansi.RGBColor{R: 28, G: 28, B: 28},
+	}
 }
 
-func (p picker) Init() tea.Cmd { return loadInventoryCmd }
+func (p picker) Init() tea.Cmd {
+	return tea.Batch(loadInventoryCmd, tea.RequestBackgroundColor)
+}
 
 func loadInventoryCmd() tea.Msg {
 	agents, err := loadAgents()
@@ -179,9 +190,37 @@ func pasteCmd(pane, content string) tea.Cmd {
 }
 
 func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	p, cmd := p.update(message)
+	switch msg := message.(type) {
+	case tea.WindowSizeMsg, tea.KeyPressMsg, selectAgentMsg, inventoryMsg, gitMsg:
+		width, height, _, _ := p.panelSizes()
+		if width == 0 || !slices.ContainsFunc(p.agentList(width, height), func(row agentListRow) bool {
+			return row.working
+		}) {
+			p.sweepAt = time.Time{}
+		} else if p.sweepAt.IsZero() {
+			p.sweepAt = time.Now()
+		}
+	case sweepTick:
+		p.sweepPending = false
+		if !p.sweepAt.IsZero() {
+			p.sweepAt = time.Time(msg)
+		}
+	}
+	if !p.sweepAt.IsZero() && !p.sweepPending {
+		p.sweepPending = true
+		cmd = tea.Batch(cmd, tea.Tick(50*time.Millisecond, func(at time.Time) tea.Msg { return sweepTick(at) }))
+	}
+	return p, cmd
+}
+
+func (p picker) update(message tea.Msg) (picker, tea.Cmd) {
 	switch msg := message.(type) {
 	case tea.WindowSizeMsg:
 		p.width, p.height = msg.Width, msg.Height
+	case tea.BackgroundColorMsg:
+		r, g, b, _ := msg.RGBA()
+		p.background = ansi.RGBColor{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8)}
 	case tea.KeyPressMsg:
 		return p.updateKey(msg)
 	case selectAgentMsg:
@@ -269,7 +308,7 @@ func (p *picker) finishPreview(msg previewMsg) tea.Cmd {
 	return previewTickCmd(p.inputMode)
 }
 
-func (p picker) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+func (p picker) updateKey(msg tea.KeyPressMsg) (picker, tea.Cmd) {
 	key := msg.String()
 	if p.inputMode {
 		if key == "esc" {
@@ -481,11 +520,22 @@ func (p picker) View() tea.View {
 	list := p.agentList(listWidth, listHeight)
 	preview := p.previewPanel(previewWidth, previewHeight)
 	sideBySide := listWidth < p.width
+	rowWidth := listWidth
+	if sideBySide {
+		rowWidth++
+	}
 	lines := make([]string, len(list))
 	for i, row := range list {
-		lines[i] = row.text
+		line := fit(ansi.Truncate(row.text, listWidth, "…"), rowWidth)
+		switch {
+		case row.working && !p.sweepAt.IsZero():
+			line = sweepRow(line, rowWidth, p.sweepAt, p.background, row.selected)
+		case row.selected:
+			line = selected + strings.ReplaceAll(line, reset, reset+selected) + reset
+		}
+		lines[i] = line
 		if sideBySide {
-			lines[i] += " " + preview[i]
+			lines[i] += preview[i]
 		}
 	}
 	if !sideBySide {
@@ -505,7 +555,7 @@ func (p picker) View() tea.View {
 	view.OnMouse = func(msg tea.MouseMsg) tea.Cmd {
 		click, ok := msg.(tea.MouseClickMsg)
 		if !ok || click.Button != tea.MouseLeft ||
-			click.X < 0 || click.X >= listWidth || click.Y < 0 || click.Y >= len(list) {
+			click.X < 0 || click.X >= rowWidth || click.Y < 0 || click.Y >= len(list) {
 			return nil
 		}
 		pane := list[click.Y].pane
@@ -518,7 +568,8 @@ func (p picker) View() tea.View {
 }
 
 type agentListRow struct {
-	text, pane string
+	text, pane        string
+	selected, working bool
 }
 
 func (p picker) agentList(width, height int) []agentListRow {
@@ -566,13 +617,16 @@ func (p picker) agentList(width, height int) []agentListRow {
 			if info := p.gitLookups[agent.Path]; info != nil && info.branch != "" {
 				details += fmt.Sprintf("%s · %s%s %s+%d%s/%s-%d%s", dim, pickerText(info.branch), reset, green, info.added, reset, red, info.removed, reset)
 			}
+			prefix := "  "
 			if i == p.cursor {
 				selectedRow = len(rows)
-				titleRow, details = highlight("› "+titleRow, width), highlight(details, width)
-			} else {
-				titleRow = "  " + titleRow
+				prefix = "› "
 			}
-			rows = append(rows, agentListRow{titleRow, agent.Pane}, agentListRow{details, agent.Pane})
+			row := agentListRow{pane: agent.Pane, selected: i == p.cursor, working: agent.Status == "working"}
+			row.text = prefix + titleRow
+			rows = append(rows, row)
+			row.text = details
+			rows = append(rows, row)
 		}
 		first = end
 	}
@@ -592,14 +646,53 @@ func (p picker) agentList(width, height int) []agentListRow {
 		} else if row := start + i - len(headers); row < len(rows) {
 			lines[i] = rows[row]
 		}
-		lines[i].text = fit(ansi.Truncate(lines[i].text, width, "…"), width)
 	}
 	return lines
 }
 
-func highlight(line string, width int) string {
-	line = fit(ansi.Truncate(line, width, "…"), width)
-	return selected + strings.ReplaceAll(line, reset, reset+selected) + reset
+func sweepRow(line string, width int, at time.Time, base ansi.RGBColor, isSelected bool) string {
+	strength := 0.08
+	if isSelected {
+		base = selectedBackground
+		strength = 0
+	}
+	radius := max(1, float64(width)/2)
+	progress := float64(at.UnixMilli()%2800) / 2800
+	center := progress*(float64(width)+2*radius) - radius
+	const levels = 12
+	const lightGray = 228
+	tint := func(base uint8, amount float64) uint8 {
+		return uint8(float64(base) + (lightGray-float64(base))*amount)
+	}
+	var styled strings.Builder
+	var state byte
+	column, previous := 0, -1
+	for len(line) > 0 {
+		seq, cells, n, next := ansi.DecodeSequence(line, state, nil)
+		line, state = line[n:], next
+		if seq == reset {
+			previous = -1
+		}
+		if cells > 0 {
+			distance := float64(column) + float64(cells-1)/2 - center
+			proximity := max(0, 1-max(distance, -distance)/radius)
+			level := int(levels*proximity*proximity*(3-2*proximity) + 0.5)
+			if level != previous {
+				amount := strength + (0.22-strength)*float64(level)/levels
+				style := ansi.Style{}.BackgroundColor(ansi.RGBColor{
+					R: tint(base.R, amount),
+					G: tint(base.G, amount),
+					B: tint(base.B, amount),
+				})
+				styled.WriteString(style.String())
+				previous = level
+			}
+			column += cells
+		}
+		styled.WriteString(seq)
+	}
+	styled.WriteString(reset)
+	return styled.String()
 }
 
 func titleColor(pane string) string {
