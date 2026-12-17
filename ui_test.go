@@ -98,7 +98,8 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 	styled := p.View().Content
 	wide := ansi.Strip(styled)
 	lines := strings.Split(wide, "\n")
-	if !strings.HasPrefix(lines[0], " All 3   Needs you 2 ") || !strings.HasPrefix(lines[1], "───") {
+	if !strings.HasPrefix(lines[0], " All 3   Active 2 ") || !strings.HasPrefix(lines[1], "───") ||
+		!strings.HasPrefix(styled, selectedTab+" All 3 "+reset) {
 		t.Fatalf("expected tabs followed by a divider:\n%s", wide)
 	}
 	if !strings.Contains(wide, "~/app  2") || !strings.Contains(wide, "blocked · main") ||
@@ -123,10 +124,10 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 	p = model.(picker)
 	p.width = 55
 	narrow := ansi.Strip(p.View().Content)
-	if !p.needsOnly || len(p.agents) != 2 || p.selectedPane() != "%1" || p.preview != "Agent output" {
+	if !p.activeOnly || len(p.agents) != 2 || p.selectedPane() != "%1" || p.preview != "Agent output" {
 		t.Fatal("filter did not keep the selected agent and its preview")
 	}
-	if strings.Contains(narrow, "Idle agent") || !strings.Contains(narrow, "Needs you 2") ||
+	if strings.Contains(narrow, "Idle agent") || !strings.Contains(narrow, "Active 2") ||
 		strings.Contains(strings.Split(narrow, "\n")[0], "Preview") || !strings.Contains(narrow, "Agent output") {
 		t.Fatalf("unexpected stacked layout:\n%s", narrow)
 	}
@@ -153,7 +154,7 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 	}
 }
 
-func TestPickerNeedsOrdersAgentsByStatus(t *testing.T) {
+func TestPickerActiveOrdersAgentsByStatus(t *testing.T) {
 	p := newPicker()
 	p.inventory = []Agent{
 		{Pane: "%0", Status: "working", Session: "alpha"},
@@ -167,10 +168,39 @@ func TestPickerNeedsOrdersAgentsByStatus(t *testing.T) {
 	p = model.(picker)
 	want := []string{"%4", "%2", "%1", "%0"}
 	if !slices.EqualFunc(p.agents, want, func(agent Agent, pane string) bool { return agent.Pane == pane }) {
-		t.Fatalf("Needs you should show blocked, done, then working across projects: %+v", p.agents)
+		t.Fatalf("Active should show blocked, done, then working across projects: %+v", p.agents)
 	}
-	if !strings.HasPrefix(ansi.Strip(p.View().Content), " All 5   Needs you 4 ") {
-		t.Fatal("Needs you count should include working agents")
+	if !strings.HasPrefix(p.View().Content, " All 5  "+selectedTab+" Active 4 "+reset) {
+		t.Fatal("the selected Active tab should include working agents")
+	}
+}
+
+func TestPickerJumpToFirstAndLast(t *testing.T) {
+	p := newPicker()
+	p.inventory = []Agent{
+		{Pane: "%0", Status: "idle", Session: "app"},
+		{Pane: "%1", Status: "idle", Session: "app"},
+	}
+	p.setAgents()
+	press := func(key rune) tea.Cmd {
+		model, cmd := p.Update(tea.KeyPressMsg(tea.Key{Code: key, Text: string(key)}))
+		p = model.(picker)
+		return cmd
+	}
+	if press('G') == nil || p.selectedPane() != "%1" {
+		t.Fatal("G should select the last agent and refresh its preview")
+	}
+	model, _ := p.Update(previewMsg{pane: "%1", content: "Last agent output"})
+	p = model.(picker)
+	press('g')
+	press('x')
+	if press('g') != nil || p.selectedPane() != "%1" || p.preview == "" {
+		t.Fatal("a single g or an interrupted gg should leave the selection alone")
+	}
+	model, _ = p.Update(inventoryMsg{agents: p.inventory})
+	p = model.(picker)
+	if press('g') == nil || p.selectedPane() != "%0" || p.preview != "" {
+		t.Fatal("gg should select the first agent and refresh its preview")
 	}
 }
 
@@ -279,7 +309,7 @@ func TestPickerWorkingSweep(t *testing.T) {
 	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
 	p = model.(picker)
 	if p.sweepAt.IsZero() {
-		t.Fatal("the Needs you tab stopped animating visible working rows")
+		t.Fatal("the Active tab stopped animating visible working rows")
 	}
 	agents[0].Status, agents[1].Status = "idle", "done"
 	model, _ = p.Update(inventoryMsg{agents: agents})

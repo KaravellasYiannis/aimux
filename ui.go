@@ -27,7 +27,7 @@ const pickerKeys = `Picker keys
 
 ↑ / ↓, k / j, click   Select agent
 Tab / Shift+Tab, ← / →  Switch filter
-G                      Select last agent
+gg / G                 Select first / last agent
 Enter                  Jump to pane
 Ctrl+U / Ctrl+D        Scroll preview
 Ctrl+S                 Mark done as seen
@@ -39,6 +39,7 @@ q / Esc / Ctrl+C       Quit picker`
 var (
 	selectedBackground = ansi.RGBColor{R: 60, G: 60, B: 60}
 	selected           = ansi.Style{}.BackgroundColor(selectedBackground).String()
+	selectedTab        = ansi.Style{}.Bold().ForegroundColor(ansi.Black).BackgroundColor(ansi.RGBColor{R: 93, G: 149, B: 230}).String()
 	titleColors        = [...]ansi.RGBColor{
 		{R: 223, G: 216, B: 165},
 		{R: 217, G: 185, B: 206},
@@ -55,7 +56,8 @@ type picker struct {
 	agents        []Agent
 	cursor        int
 	width, height int
-	needsOnly     bool
+	activeOnly    bool
+	pendingG      bool
 	home          string
 	helpOpen      bool
 	helpTop       int
@@ -285,6 +287,7 @@ func (p picker) update(message tea.Msg) (picker, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return p.updateKey(msg)
 	case selectAgentMsg:
+		p.pendingG = false
 		if !p.helpOpen && !p.inputMode && !p.inputBusy {
 			for i, agent := range p.agents {
 				if agent.Pane == string(msg) && i != p.cursor {
@@ -371,6 +374,8 @@ func (p *picker) finishPreview(msg previewMsg) tea.Cmd {
 
 func (p picker) updateKey(msg tea.KeyPressMsg) (picker, tea.Cmd) {
 	key := msg.String()
+	previousG := p.pendingG
+	p.pendingG = false
 	if p.inputMode {
 		if key == "esc" {
 			p.inputMode = false
@@ -406,7 +411,7 @@ func (p picker) updateKey(msg tea.KeyPressMsg) (picker, tea.Cmd) {
 	case "q", "esc":
 		return p, tea.Quit
 	case "tab", "shift+tab", "left", "right":
-		p.needsOnly = !p.needsOnly
+		p.activeOnly = !p.activeOnly
 		p.setAgents()
 	case "i":
 		if before != "" {
@@ -423,6 +428,12 @@ func (p picker) updateKey(msg tea.KeyPressMsg) (picker, tea.Cmd) {
 	case "ctrl+x":
 		if before != "" {
 			return p, killPane(before)
+		}
+	case "g":
+		if previousG {
+			p.cursor = 0
+		} else {
+			p.pendingG = true
 		}
 	case "G":
 		if n := len(p.agents); n > 0 {
@@ -519,7 +530,7 @@ func (p picker) selectedPane() string {
 	return p.agents[p.cursor].Pane
 }
 
-func showsInNeeds(agent Agent) bool {
+func showsInActive(agent Agent) bool {
 	return agent.Status == "blocked" || agent.Status == "done" || agent.Status == "working"
 }
 
@@ -538,13 +549,13 @@ func (p *picker) setAgents() {
 	keepInputPane := p.inputMode || p.inputBusy
 	p.agents = p.agents[:0]
 	for _, agent := range p.inventory {
-		if !p.needsOnly || showsInNeeds(agent) || (keepInputPane && agent.Pane == selected) {
+		if !p.activeOnly || showsInActive(agent) || (keepInputPane && agent.Pane == selected) {
 			p.agents = append(p.agents, agent)
 		}
 	}
 	slices.SortStableFunc(p.agents, func(a, b Agent) int {
 		byStatus := p.statusRank(a.Status) - p.statusRank(b.Status)
-		if p.needsOnly && byStatus != 0 {
+		if p.activeOnly && byStatus != 0 {
 			return byStatus
 		}
 		if order := strings.Compare(p.project(a), p.project(b)); order != 0 {
@@ -666,21 +677,20 @@ type agentListRow struct {
 }
 
 func (p picker) agentList(width, height int) []agentListRow {
-	attention := 0
+	activeCount := 0
 	for _, agent := range p.inventory {
-		if showsInNeeds(agent) {
-			attention++
+		if showsInActive(agent) {
+			activeCount++
 		}
 	}
 	all := fmt.Sprintf(" All %d ", len(p.inventory))
-	needs := fmt.Sprintf(" Needs you %d ", attention)
-	const reverse = "\x1b[7m"
-	if p.needsOnly {
-		needs = reverse + needs + reset
+	active := fmt.Sprintf(" Active %d ", activeCount)
+	if p.activeOnly {
+		active = selectedTab + active + reset
 	} else {
-		all = reverse + all + reset
+		all = selectedTab + all + reset
 	}
-	headers := []string{all + " " + needs, dim + strings.Repeat("─", max(0, width)) + reset}
+	headers := []string{all + " " + active, dim + strings.Repeat("─", max(0, width)) + reset}
 	var rows []agentListRow
 	selectedRow := 0
 	for first := 0; first < len(p.agents); {
@@ -725,8 +735,8 @@ func (p picker) agentList(width, height int) []agentListRow {
 	}
 	if len(rows) == 0 {
 		message := "No registered agents"
-		if p.needsOnly {
-			message = "No agents need your attention"
+		if p.activeOnly {
+			message = "No active agents"
 		}
 		rows = append(rows, agentListRow{text: dim + message + reset})
 	}
@@ -864,7 +874,7 @@ func (p picker) statusRank(status string) int {
 	case "done":
 		return 0
 	case "blocked":
-		if p.needsOnly {
+		if p.activeOnly {
 			return -1
 		}
 		return 1
