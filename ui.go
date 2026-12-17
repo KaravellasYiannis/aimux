@@ -486,8 +486,8 @@ func (p picker) selectedPane() string {
 	return p.agents[p.cursor].Pane
 }
 
-func needsAttention(agent Agent) bool {
-	return agent.Status == "blocked" || agent.Status == "done"
+func showsInNeeds(agent Agent) bool {
+	return agent.Status == "blocked" || agent.Status == "done" || agent.Status == "working"
 }
 
 func (p picker) project(agent Agent) string {
@@ -505,15 +505,19 @@ func (p *picker) setAgents() {
 	keepInputPane := p.inputMode || p.inputBusy
 	p.agents = p.agents[:0]
 	for _, agent := range p.inventory {
-		if !p.needsOnly || needsAttention(agent) || (keepInputPane && agent.Pane == selected) {
+		if !p.needsOnly || showsInNeeds(agent) || (keepInputPane && agent.Pane == selected) {
 			p.agents = append(p.agents, agent)
 		}
 	}
 	slices.SortStableFunc(p.agents, func(a, b Agent) int {
+		byStatus := p.statusRank(a.Status) - p.statusRank(b.Status)
+		if p.needsOnly && byStatus != 0 {
+			return byStatus
+		}
 		if order := strings.Compare(p.project(a), p.project(b)); order != 0 {
 			return order
 		}
-		return statusRank(a.Status) - statusRank(b.Status)
+		return byStatus
 	})
 	p.cursor = min(p.cursor, max(0, len(p.agents)-1))
 	for i, agent := range p.agents {
@@ -616,7 +620,7 @@ type agentListRow struct {
 func (p picker) agentList(width, height int) []agentListRow {
 	attention := 0
 	for _, agent := range p.inventory {
-		if needsAttention(agent) {
+		if showsInNeeds(agent) {
 			attention++
 		}
 	}
@@ -813,11 +817,14 @@ func statusMarker(status string) string {
 	}
 }
 
-func statusRank(status string) int {
+func (p picker) statusRank(status string) int {
 	switch status {
 	case "done":
 		return 0
 	case "blocked":
+		if p.needsOnly {
+			return -1
+		}
 		return 1
 	case "working":
 		return 2

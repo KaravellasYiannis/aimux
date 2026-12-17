@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,8 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 	if p.selectedPane() != "%1" {
 		t.Fatal("filter interrupted input when the selected agent started working")
 	}
+	p.inventory[1].Status = "idle"
+	p.setAgents()
 	p.inputBusy = true
 	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
 	p = model.(picker)
@@ -105,7 +108,28 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 	p = model.(picker)
 	p.setAgents()
 	if p.selectedPane() != "%2" {
-		t.Fatal("filter kept the working agent after input finished")
+		t.Fatal("filter kept the idle agent after input finished")
+	}
+}
+
+func TestPickerNeedsOrdersAgentsByStatus(t *testing.T) {
+	p := newPicker()
+	p.inventory = []Agent{
+		{Pane: "%0", Status: "working", Session: "alpha"},
+		{Pane: "%1", Status: "done", Session: "alpha"},
+		{Pane: "%2", Status: "blocked", Session: "zulu"},
+		{Pane: "%3", Status: "idle", Session: "alpha"},
+		{Pane: "%4", Status: "blocked", Session: "alpha"},
+	}
+	p.setAgents()
+	model, _ := p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	p = model.(picker)
+	want := []string{"%4", "%2", "%1", "%0"}
+	if !slices.EqualFunc(p.agents, want, func(agent Agent, pane string) bool { return agent.Pane == pane }) {
+		t.Fatalf("Needs you should show blocked, done, then working across projects: %+v", p.agents)
+	}
+	if !strings.HasPrefix(ansi.Strip(p.View().Content), " All 5   Needs you 4 ") {
+		t.Fatal("Needs you count should include working agents")
 	}
 }
 
@@ -212,8 +236,14 @@ func TestPickerWorkingSweep(t *testing.T) {
 		t.Fatal("showing working rows did not restart the sweep")
 	}
 	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	p = model.(picker)
+	if p.sweepAt.IsZero() {
+		t.Fatal("the Needs you tab stopped animating visible working rows")
+	}
+	agents[0].Status, agents[1].Status = "idle", "done"
+	model, _ = p.Update(inventoryMsg{agents: agents})
 	if !model.(picker).sweepAt.IsZero() {
-		t.Fatal("the attention filter left hidden working rows animating")
+		t.Fatal("the sweep kept running after the last working agent stopped")
 	}
 }
 
