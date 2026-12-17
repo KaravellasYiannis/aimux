@@ -20,7 +20,6 @@ type Agent struct {
 	Status  string
 	Session string
 	Title   string
-	Started int64
 	Target  string
 	Path    string
 }
@@ -129,7 +128,7 @@ func paneCondition(pane, condition, command string) error {
 const liveAgent = "live-agent"
 
 func loadAgents() ([]Agent, error) {
-	const format = "#{pane_id}\t#{?#{&&:#{@aimux_status},#{!:#{pane_dead}}}," + liveAgent + ",-}\t#{@aimux_status}\t#{session_name}\t#{pane_title}\t#{@aimux_started}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}"
+	const format = "#{pane_id}\t#{?#{&&:#{@aimux_status},#{!:#{pane_dead}}}," + liveAgent + ",-}\t#{@aimux_status}\t#{session_name}\t#{pane_title}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}"
 	out, err := tmuxExec("list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, err
@@ -145,17 +144,16 @@ func parseAgents(out string) []Agent {
 	var result []Agent
 	seen := make(map[string]bool)
 	for line := range strings.SplitSeq(out, "\n") {
-		fields := strings.SplitN(line, "\t", 8)
-		if len(fields) != 8 || fields[1] != liveAgent || seen[fields[0]] {
+		fields := strings.SplitN(line, "\t", 7)
+		if len(fields) != 7 || fields[1] != liveAgent || seen[fields[0]] {
 			continue
 		}
 		seen[fields[0]] = true
 		if fields[2] == "" {
 			fields[2] = "idle"
 		}
-		started, _ := strconv.ParseInt(fields[5], 10, 64)
 		result = append(result, Agent{
-			Pane: fields[0], Status: fields[2], Session: fields[3], Title: fields[4], Started: started, Target: fields[6], Path: fields[7],
+			Pane: fields[0], Status: fields[2], Session: fields[3], Title: fields[4], Target: fields[5], Path: fields[6],
 		})
 	}
 	return result

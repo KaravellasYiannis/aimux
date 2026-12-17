@@ -106,6 +106,7 @@ Adapters use `TMUX` and `TMUX_PANE` to target the agent's pane.
 | `Ctrl+x` | Kill the selected pane immediately, without confirmation |
 | `i` | Forward input to the pane |
 | `Esc` | Leave input mode, or quit if already in the dashboard |
+| `?` | Show or hide the key guide |
 | `q` / `Ctrl+c` | Quit the dashboard when not in input mode |
 
 In input mode, use the arrow keys and `Enter` to answer a blocked agent's

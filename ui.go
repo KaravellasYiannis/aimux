@@ -23,6 +23,19 @@ const (
 	bold  = "\x1b[1m"
 )
 
+const pickerKeys = `Picker keys
+
+↑ / ↓, k / j, click   Select agent
+Tab / Shift+Tab, ← / →  Switch filter
+G                      Select last agent
+Enter                  Jump to pane
+Ctrl+U / Ctrl+D        Scroll preview
+Ctrl+S                 Mark done as seen
+Ctrl+X                 Kill selected pane
+i                      Enter input mode
+Esc                    Exit input mode
+q / Esc / Ctrl+C       Quit picker`
+
 var (
 	selectedBackground = ansi.RGBColor{R: 60, G: 60, B: 60}
 	selected           = ansi.Style{}.BackgroundColor(selectedBackground).String()
@@ -44,6 +57,8 @@ type picker struct {
 	width, height int
 	needsOnly     bool
 	home          string
+	helpOpen      bool
+	helpTop       int
 
 	gitLookups map[string]*GitInfo
 
@@ -223,21 +238,26 @@ func pasteCmd(pane, content string) tea.Cmd {
 }
 
 func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	hadError := p.err != nil
 	p, cmd := p.update(message)
+	layoutChanged := hadError != (p.err != nil)
 	switch msg := message.(type) {
 	case tea.WindowSizeMsg, tea.KeyPressMsg, selectAgentMsg, inventoryMsg, gitMsg, tea.BackgroundColorMsg, popupColorsMsg:
+		layoutChanged = true
+	case sweepTick:
+		p.sweepPending = false
+		if !p.sweepAt.IsZero() {
+			p.sweepAt = time.Time(msg)
+		}
+	}
+	if layoutChanged {
 		width, height, _, _ := p.panelSizes()
-		if width == 0 || !slices.ContainsFunc(p.agentList(width, height), func(row agentListRow) bool {
+		if p.helpOpen || width == 0 || !slices.ContainsFunc(p.agentList(width, height), func(row agentListRow) bool {
 			return row.working && (row.selected || p.background != nil)
 		}) {
 			p.sweepAt = time.Time{}
 		} else if p.sweepAt.IsZero() {
 			p.sweepAt = time.Now()
-		}
-	case sweepTick:
-		p.sweepPending = false
-		if !p.sweepAt.IsZero() {
-			p.sweepAt = time.Time(msg)
 		}
 	}
 	if !p.sweepAt.IsZero() && !p.sweepPending {
@@ -265,7 +285,7 @@ func (p picker) update(message tea.Msg) (picker, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return p.updateKey(msg)
 	case selectAgentMsg:
-		if !p.inputMode && !p.inputBusy {
+		if !p.helpOpen && !p.inputMode && !p.inputBusy {
 			for i, agent := range p.agents {
 				if agent.Pane == string(msg) && i != p.cursor {
 					p.cursor = i
@@ -367,9 +387,22 @@ func (p picker) updateKey(msg tea.KeyPressMsg) (picker, tea.Cmd) {
 	if key == "ctrl+c" {
 		return p, tea.Quit
 	}
+	if p.helpOpen {
+		switch key {
+		case "?", "esc", "q":
+			p.helpOpen = false
+		case "up", "k":
+			p.helpTop = max(0, min(p.helpTop, p.helpMaxTop(p.helpLines()))-1)
+		case "down", "j":
+			p.helpTop = min(p.helpTop+1, p.helpMaxTop(p.helpLines()))
+		}
+		return p, nil
+	}
 
 	before := p.selectedPane()
 	switch key {
+	case "?":
+		p.helpOpen, p.helpTop = true, 0
 	case "q", "esc":
 		return p, tea.Quit
 	case "tab", "shift+tab", "left", "right":
@@ -542,14 +575,13 @@ func (p *picker) scrollPreview(delta int) {
 }
 
 func (p picker) panelSizes() (listWidth, listHeight, previewWidth, previewHeight int) {
-	const (
-		previewBorderRows = 2
-		footerRows        = 1
-	)
-	available := max(0, p.height-previewBorderRows-footerRows)
+	available := max(0, p.height)
+	if p.err != nil {
+		available = max(0, available-1)
+	}
 	if p.width >= 76 {
 		listWidth = min(36, p.width/3)
-		return listWidth, max(0, p.height-footerRows), p.width - listWidth - 1, available
+		return listWidth, available, p.width - listWidth - 1, available
 	}
 	listHeight = min(max(0, available-1), max(5, available*2/5))
 	return p.width, listHeight, p.width, available - listHeight
@@ -561,6 +593,9 @@ func (p picker) bodyHeight() int {
 }
 
 func (p picker) View() tea.View {
+	if p.helpOpen {
+		return p.helpView()
+	}
 	listWidth, listHeight, previewWidth, previewHeight := p.panelSizes()
 	list := p.agentList(listWidth, listHeight)
 	preview := p.previewPanel(previewWidth, previewHeight)
@@ -586,14 +621,9 @@ func (p picker) View() tea.View {
 	if !sideBySide {
 		lines = append(lines, preview...)
 	}
-	footer := "↑↓ move · Tab filter · Enter jump · i input · q quit · Ctrl-U/D scroll · Ctrl-S seen · Ctrl-X kill"
-	if p.inputMode {
-		footer = "Esc exit input mode"
-	}
 	if p.err != nil {
-		footer = p.err.Error()
+		lines = append(lines, fit(p.err.Error(), p.width))
 	}
-	lines = append(lines, fit(footer, p.width))
 	view := tea.NewView(strings.Join(lines[:min(len(lines), max(0, p.height))], "\n"))
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
@@ -609,6 +639,24 @@ func (p picker) View() tea.View {
 		}
 		return func() tea.Msg { return selectAgentMsg(pane) }
 	}
+	return view
+}
+
+func (p picker) helpLines() []string {
+	return strings.Split(ansi.Wrap(pickerKeys, max(1, p.width), ""), "\n")
+}
+
+func (p picker) helpMaxTop(lines []string) int {
+	return max(0, len(lines)-max(0, p.height-1))
+}
+
+func (p picker) helpView() tea.View {
+	lines := p.helpLines()
+	top := min(p.helpTop, p.helpMaxTop(lines))
+	end := min(len(lines), top+max(0, p.height-1))
+	lines = append(lines[top:end:end], fit("? / Esc close · ↑/↓ scroll", p.width))
+	view := tea.NewView(strings.Join(lines[:min(len(lines), max(0, p.height))], "\n"))
+	view.AltScreen = true
 	return view
 }
 
@@ -751,15 +799,10 @@ func titleColor(pane string) string {
 }
 
 func (p picker) previewPanel(width, height int) []string {
-	border, label := dim, " Preview "
+	border := dim
 	if p.inputMode {
-		border, label = green, " INPUT "
+		border = green
 	}
-	if p.selectedPane() != "" {
-		agent := p.agents[p.cursor]
-		label += "· " + pickerText(agent.Session) + " · " + activeFor(agent.Started) + " "
-	}
-	label = ansi.Truncate(label, max(0, width-4), "…")
 	innerWidth := max(0, width-2)
 	lines := previewLines(p.preview)
 	lastPage := max(0, len(lines)-height)
@@ -767,16 +810,15 @@ func (p picker) previewPanel(width, height int) []string {
 	if p.follow {
 		startLine = lastPage
 	}
-	top := fit(border+"┌─"+reset+bold+label+reset+border+strings.Repeat("─", max(0, width-ansi.StringWidth(label)-3))+"┐"+reset, width)
-	preview := []string{top}
+	preview := make([]string, height)
 	for row := range height {
 		line := ""
 		if i := startLine + row; i < len(lines) {
 			line = lines[i]
 		}
-		preview = append(preview, fit(border+"│"+reset+fit(line, innerWidth)+border+"│"+reset, width))
+		preview[row] = fit(border+"│"+reset+fit(line, innerWidth)+border+"│"+reset, width)
 	}
-	return append(preview, fit(border+"└"+strings.Repeat("─", innerWidth)+"┘"+reset, width))
+	return preview
 }
 
 func pickerText(text string) string {
@@ -831,12 +873,4 @@ func (p picker) statusRank(status string) int {
 	default:
 		return 3
 	}
-}
-
-func activeFor(started int64) string {
-	if started <= 0 {
-		return "-"
-	}
-	elapsed := time.Duration(max(int64(0), time.Now().Unix()-started/1000)) * time.Second
-	return fmt.Sprintf("%02d:%02d:%02d", elapsed/time.Hour, elapsed/time.Minute%60, elapsed/time.Second%60)
 }

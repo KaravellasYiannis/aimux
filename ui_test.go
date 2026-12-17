@@ -33,7 +33,7 @@ func TestInputKey(t *testing.T) {
 
 func TestPreviewFollowsOrScrolls(t *testing.T) {
 	p := newPicker()
-	p.height = 8
+	p.height = 5
 	p.preview = "first row\n2\n3\n4\n5\nlast row"
 	for _, follow := range []bool{true, false} {
 		p.follow = follow
@@ -41,6 +41,46 @@ func TestPreviewFollowsOrScrolls(t *testing.T) {
 		if strings.Contains(view, "last row") != follow || strings.Contains(view, "first row") == follow {
 			t.Errorf("wrong preview rows with follow=%t", follow)
 		}
+	}
+}
+
+func TestPickerKeyHelp(t *testing.T) {
+	p := newPicker()
+	p.inventory = []Agent{{Pane: "%0", Status: "idle", Session: "test"}}
+	p.setAgents()
+	p.preview = "Agent output"
+	question := tea.KeyPressMsg(tea.Key{Code: '?', Text: "?"})
+	p.height = 6
+	p.preview = "First output\n2\n3\n4\n5\nAgent output"
+	lines := strings.Split(ansi.Strip(p.View().Content), "\n")
+	if len(lines) != p.height || !strings.Contains(lines[0], "│First output") ||
+		!strings.Contains(lines[len(lines)-1], "│Agent output") || strings.Contains(lines[len(lines)-1], "? keys") {
+		t.Fatal("the preview should use every row with no key hint")
+	}
+	model, _ := p.Update(question)
+	p = model.(picker)
+	view := ansi.Strip(p.View().Content)
+	if !strings.Contains(view, "Select agent") || strings.Contains(view, "Agent output") {
+		t.Fatal("? should show the key guide in place of the picker")
+	}
+	model, _ = p.Update(tea.WindowSizeMsg{Width: 55, Height: 5})
+	p = model.(picker)
+	for range 12 {
+		model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+		p = model.(picker)
+	}
+	if !strings.Contains(ansi.Strip(p.View().Content), "Quit picker") {
+		t.Fatal("the help guide should scroll on short screens")
+	}
+	model, cmd := p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
+	p = model.(picker)
+	if cmd != nil || p.helpOpen || !strings.Contains(ansi.Strip(p.View().Content), "Agent output") {
+		t.Fatal("Escape should close help and return to the same preview")
+	}
+	p.inputMode = true
+	model, cmd = p.Update(question)
+	if cmd == nil || model.(picker).helpOpen {
+		t.Fatal("? in input mode should be forwarded to the agent")
 	}
 }
 
@@ -62,8 +102,9 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 		t.Fatalf("expected tabs followed by a divider:\n%s", wide)
 	}
 	if !strings.Contains(wide, "~/app  2") || !strings.Contains(wide, "blocked · main") ||
-		!strings.Contains(lines[0], "Preview") {
-		t.Fatalf("missing project, branch, or side-by-side preview:\n%s", wide)
+		!strings.Contains(lines[0], "│Agent output") || strings.ContainsAny(wide, "┌┐└┘") ||
+		strings.Contains(wide, "Preview") {
+		t.Fatalf("expected project, branch, and preview output without a header or horizontal borders:\n%s", wide)
 	}
 	if !strings.Contains(styled, selected+"› \x1b[91m●"+reset+selected+" "+titleColor("%1")+"Blocked agent") ||
 		!strings.Contains(styled, dim+"○"+reset+" "+titleColor("%0")+"Idle agent"+reset) {
@@ -223,7 +264,7 @@ func TestPickerWorkingSweep(t *testing.T) {
 		}
 	}
 
-	model, _ = p.Update(tea.WindowSizeMsg{Width: 90, Height: 3})
+	model, _ = p.Update(tea.WindowSizeMsg{Width: 90, Height: 2})
 	p = model.(picker)
 	model, cmd = p.Update(sweepTick(time.UnixMilli(1450)))
 	p = model.(picker)
