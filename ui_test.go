@@ -151,7 +151,9 @@ func TestPickerWorkingSweep(t *testing.T) {
 		{Pane: "%1", Status: "working", Session: "app", Title: "Other working agent"},
 		{Pane: "%2", Status: "idle", Session: "app", Title: "Idle agent"},
 	}
-	model, _ := p.Update(inventoryMsg{agents: agents})
+	model, _ := p.Update(popupColorsMsg{ansi.XParseColor("#282a36"), ansi.XParseColor("#f8f8f2")})
+	p = model.(picker)
+	model, _ = p.Update(inventoryMsg{agents: agents})
 	p = model.(picker)
 	if !p.sweepPending {
 		t.Fatal("visible working agents did not start the sweep")
@@ -163,8 +165,8 @@ func TestPickerWorkingSweep(t *testing.T) {
 	}
 	width, _, _, _ := p.panelSizes()
 	lines := strings.Split(p.View().Content, "\n")
-	selectedPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 96, G: 96, B: 96}).String()
-	workingPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 72, G: 72, B: 72}).String()
+	selectedPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 72, G: 72, B: 71}).String()
+	workingPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 53, G: 55, B: 66}).String()
 	for i, peak := range []string{selectedPeak, selectedPeak, workingPeak, workingPeak} {
 		list, preview, _ := strings.Cut(lines[3+i], dim+"│")
 		if !strings.HasSuffix(list, " "+reset) || ansi.StringWidth(list) != width+1 ||
@@ -190,11 +192,10 @@ func TestPickerWorkingSweep(t *testing.T) {
 	}
 
 	p.sweepAt = time.UnixMilli(0)
-	base := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 44, G: 44, B: 44}).String()
 	for _, line := range strings.Split(p.View().Content, "\n")[5:7] {
 		list, _, _ := strings.Cut(line, dim+"│")
-		if !strings.HasPrefix(list, base) || !strings.HasSuffix(list, " "+reset) || strings.Contains(list, "\x1b[49m") {
-			t.Fatalf("the working block must stay tinted between passes, including padding: %q", list)
+		if !strings.HasSuffix(list, " "+reset) || strings.Contains(list, "\x1b[48;") {
+			t.Fatalf("the working block must use the popup background between passes: %q", list)
 		}
 	}
 

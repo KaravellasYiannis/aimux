@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"hash/fnv"
+	"image/color"
 	"os"
 	"slices"
 	"strings"
@@ -52,7 +53,8 @@ type picker struct {
 	inputBusy                      bool
 	inputQueue                     []tea.Cmd
 
-	background   ansi.RGBColor
+	background   color.Color
+	foreground   color.Color
 	sweepAt      time.Time
 	sweepPending bool
 
@@ -66,6 +68,7 @@ type inventoryMsg struct {
 
 type selectAgentMsg string
 type sweepTick time.Time
+type popupColorsMsg struct{ background, foreground color.Color }
 
 type (
 	inventoryTick struct{}
@@ -103,12 +106,42 @@ func newPicker() picker {
 	home, _ := os.UserHomeDir()
 	return picker{
 		width: 100, height: 24, home: home, gitLookups: map[string]*GitInfo{}, follow: true,
-		background: ansi.RGBColor{R: 28, G: 28, B: 28},
+		foreground: ansi.RGBColor{R: 228, G: 228, B: 228},
 	}
 }
 
 func (p picker) Init() tea.Cmd {
-	return tea.Batch(loadInventoryCmd, tea.RequestBackgroundColor)
+	if os.Getenv("AIMUX_CLIENT") != "" {
+		return tea.Batch(loadInventoryCmd, loadPopupColors)
+	}
+	return tea.Batch(loadInventoryCmd, tea.RequestBackgroundColor, tea.RequestForegroundColor)
+}
+
+func loadPopupColors() tea.Msg {
+	client := os.Getenv("AIMUX_CLIENT")
+	// shortcut: tmux 3.8 popups do not answer color queries; use pane colors for default popup colors.
+	out, err := tmuxExec("display-message", "-c", client, "-p", "#{E:popup-style}|#{pane_bg}|#{pane_fg}")
+	if err != nil {
+		return nil
+	}
+	parts := strings.SplitN(strings.TrimSpace(string(out)), "|", 3)
+	if len(parts) != 3 {
+		return nil
+	}
+	background, foreground := parts[1], parts[2]
+	for _, style := range strings.Split(parts[0], ",") {
+		key, value, _ := strings.Cut(strings.TrimSpace(style), "=")
+		if value == "default" {
+			continue
+		}
+		switch key {
+		case "bg":
+			background = value
+		case "fg":
+			foreground = value
+		}
+	}
+	return popupColorsMsg{ansi.XParseColor(background), ansi.XParseColor(foreground)}
 }
 
 func loadInventoryCmd() tea.Msg {
@@ -192,10 +225,10 @@ func pasteCmd(pane, content string) tea.Cmd {
 func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	p, cmd := p.update(message)
 	switch msg := message.(type) {
-	case tea.WindowSizeMsg, tea.KeyPressMsg, selectAgentMsg, inventoryMsg, gitMsg:
+	case tea.WindowSizeMsg, tea.KeyPressMsg, selectAgentMsg, inventoryMsg, gitMsg, tea.BackgroundColorMsg, popupColorsMsg:
 		width, height, _, _ := p.panelSizes()
 		if width == 0 || !slices.ContainsFunc(p.agentList(width, height), func(row agentListRow) bool {
-			return row.working
+			return row.working && (row.selected || p.background != nil)
 		}) {
 			p.sweepAt = time.Time{}
 		} else if p.sweepAt.IsZero() {
@@ -219,8 +252,16 @@ func (p picker) update(message tea.Msg) (picker, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		p.width, p.height = msg.Width, msg.Height
 	case tea.BackgroundColorMsg:
-		r, g, b, _ := msg.RGBA()
-		p.background = ansi.RGBColor{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8)}
+		p.background = msg.Color
+	case tea.ForegroundColorMsg:
+		p.foreground = msg.Color
+	case popupColorsMsg:
+		if msg.background != nil {
+			p.background = msg.background
+		}
+		if msg.foreground != nil {
+			p.foreground = msg.foreground
+		}
 	case tea.KeyPressMsg:
 		return p.updateKey(msg)
 	case selectAgentMsg:
@@ -528,8 +569,8 @@ func (p picker) View() tea.View {
 	for i, row := range list {
 		line := fit(ansi.Truncate(row.text, listWidth, "…"), rowWidth)
 		switch {
-		case row.working && !p.sweepAt.IsZero():
-			line = sweepRow(line, rowWidth, p.sweepAt, p.background, row.selected)
+		case row.working && !p.sweepAt.IsZero() && (row.selected || p.background != nil):
+			line = sweepRow(line, rowWidth, p.sweepAt, p.background, p.foreground, row.selected)
 		case row.selected:
 			line = selected + strings.ReplaceAll(line, reset, reset+selected) + reset
 		}
@@ -650,19 +691,19 @@ func (p picker) agentList(width, height int) []agentListRow {
 	return lines
 }
 
-func sweepRow(line string, width int, at time.Time, base ansi.RGBColor, isSelected bool) string {
-	strength := 0.08
+func sweepRow(line string, width int, at time.Time, base, foreground color.Color, isSelected bool) string {
 	if isSelected {
 		base = selectedBackground
-		strength = 0
 	}
 	radius := max(1, float64(width)/2)
 	progress := float64(at.UnixMilli()%2800) / 2800
 	center := progress*(float64(width)+2*radius) - radius
 	const levels = 12
-	const lightGray = 228
-	tint := func(base uint8, amount float64) uint8 {
-		return uint8(float64(base) + (lightGray-float64(base))*amount)
+	const peak = 0.45 * 0.14
+	br, bg, bb, _ := base.RGBA()
+	fr, fg, fb, _ := foreground.RGBA()
+	tint := func(base, text uint32, amount float64) uint8 {
+		return uint8((float64(base)+(float64(text)-float64(base))*amount)/257 + 0.5)
 	}
 	var styled strings.Builder
 	var state byte
@@ -678,12 +719,15 @@ func sweepRow(line string, width int, at time.Time, base ansi.RGBColor, isSelect
 			proximity := max(0, 1-max(distance, -distance)/radius)
 			level := int(levels*proximity*proximity*(3-2*proximity) + 0.5)
 			if level != previous {
-				amount := strength + (0.22-strength)*float64(level)/levels
-				style := ansi.Style{}.BackgroundColor(ansi.RGBColor{
-					R: tint(base.R, amount),
-					G: tint(base.G, amount),
-					B: tint(base.B, amount),
-				})
+				style := ansi.Style{}.DefaultBackgroundColor()
+				if isSelected || level > 0 {
+					amount := peak * float64(level) / levels
+					style = ansi.Style{}.BackgroundColor(ansi.RGBColor{
+						R: tint(br, fr, amount),
+						G: tint(bg, fg, amount),
+						B: tint(bb, fb, amount),
+					})
+				}
 				styled.WriteString(style.String())
 				previous = level
 			}
