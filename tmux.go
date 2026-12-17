@@ -179,22 +179,26 @@ func countSummary(agents []Agent) string {
 }
 
 type GitInfo struct {
-	branch         string
+	root, branch   string
 	added, removed int
 }
 
 func gitInfo(path string) GitInfo {
+	root, err := cmdExec("git", nil, "-C", path, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return GitInfo{}
+	}
+	info := GitInfo{root: strings.TrimSuffix(string(root), "\n")}
 	branch, _ := cmdExec("git", nil, "-C", path, "branch", "--show-current")
 	if len(strings.TrimSpace(string(branch))) == 0 {
 		branch, _ = cmdExec("git", nil, "-C", path, "rev-parse", "--short", "HEAD")
 	}
-	name := strings.TrimSpace(string(branch))
-	if name == "" {
-		return GitInfo{}
+	info.branch = strings.TrimSpace(string(branch))
+	if info.branch != "" {
+		diff, _ := cmdExec("git", nil, "-C", path, "diff", "--no-ext-diff", "--numstat", "HEAD")
+		info.added, info.removed = parseNumstat(string(diff))
 	}
-	diff, _ := cmdExec("git", nil, "-C", path, "diff", "--no-ext-diff", "--numstat", "HEAD")
-	added, removed := parseNumstat(string(diff))
-	return GitInfo{name, added, removed}
+	return info
 }
 
 func parseNumstat(out string) (added, removed int) {

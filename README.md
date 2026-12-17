@@ -97,7 +97,8 @@ Adapters use `TMUX` and `TMUX_PANE` to target the agent's pane.
 
 | Key | Action |
 | --- | --- |
-| `j` / `k` or arrow keys | Select agent |
+| Click an agent, `j` / `k`, or `↑` / `↓` | Select agent |
+| `Tab` or `←` / `→` | Switch between All and Needs you |
 | `G` | Select the last agent |
 | `Enter` | Switch to its pane |
 | `Ctrl+u` / `Ctrl+d` | Scroll preview |

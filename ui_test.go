@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestInputKey(t *testing.T) {
@@ -31,7 +32,7 @@ func TestInputKey(t *testing.T) {
 
 func TestPreviewFollowsOrScrolls(t *testing.T) {
 	p := newPicker()
-	p.height = 10
+	p.height = 8
 	p.preview = "first row\n2\n3\n4\n5\nlast row"
 	for _, follow := range []bool{true, false} {
 		p.follow = follow
@@ -39,6 +40,97 @@ func TestPreviewFollowsOrScrolls(t *testing.T) {
 		if strings.Contains(view, "last row") != follow || strings.Contains(view, "first row") == follow {
 			t.Errorf("wrong preview rows with follow=%t", follow)
 		}
+	}
+}
+
+func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
+	p := newPicker()
+	p.home = "/home/user"
+	p.inventory = []Agent{
+		{Pane: "%0", Status: "idle", Path: "/home/user/app", Title: "Idle agent"},
+		{Pane: "%1", Status: "blocked", Path: "/home/user/app/sub", Title: "Blocked agent"},
+		{Pane: "%2", Status: "done", Path: "/home/user/lib", Title: "Finished agent"},
+	}
+	p.gitLookups["/home/user/app/sub"] = &GitInfo{root: "/home/user/app", branch: "main"}
+	p.setAgents()
+	p.preview = "Agent output"
+	styled := p.View().Content
+	wide := ansi.Strip(styled)
+	lines := strings.Split(wide, "\n")
+	if !strings.HasPrefix(lines[0], " All 3   Needs you 2 ") || !strings.HasPrefix(lines[1], "───") {
+		t.Fatalf("expected tabs followed by a divider:\n%s", wide)
+	}
+	if !strings.Contains(wide, "~/app  2") || !strings.Contains(wide, "blocked · main") ||
+		!strings.Contains(lines[0], "Preview") {
+		t.Fatalf("missing project, branch, or side-by-side preview:\n%s", wide)
+	}
+	if !strings.Contains(styled, selected+"› \x1b[91m●"+reset+selected+" "+titleColor("%1")+"Blocked agent") ||
+		!strings.Contains(styled, dim+"○"+reset+" "+titleColor("%0")+"Idle agent"+reset) {
+		t.Fatalf("missing title-row markers or foreground colors on the selected row:\n%s", wide)
+	}
+
+	model, _ := p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab}))
+	p = model.(picker)
+	p.width = 55
+	narrow := ansi.Strip(p.View().Content)
+	if !p.needsOnly || len(p.agents) != 2 || p.selectedPane() != "%1" || p.preview != "Agent output" {
+		t.Fatal("filter did not keep the selected agent and its preview")
+	}
+	if strings.Contains(narrow, "Idle agent") || !strings.Contains(narrow, "Needs you 2") ||
+		strings.Contains(strings.Split(narrow, "\n")[0], "Preview") || !strings.Contains(narrow, "Agent output") {
+		t.Fatalf("unexpected stacked layout:\n%s", narrow)
+	}
+	p.inputMode = true
+	p.inventory[1].Status = "working"
+	p.setAgents()
+	if p.selectedPane() != "%1" {
+		t.Fatal("filter interrupted input when the selected agent started working")
+	}
+	p.inputBusy = true
+	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
+	p = model.(picker)
+	p.setAgents()
+	if p.selectedPane() != "%1" {
+		t.Fatal("filter interrupted in-flight input after exiting input mode")
+	}
+	model, _ = p.Update(inputMsg{pane: "%1"})
+	p = model.(picker)
+	p.setAgents()
+	if p.selectedPane() != "%2" {
+		t.Fatal("filter kept the working agent after input finished")
+	}
+}
+
+func TestPickerClickSelectsVisibleAgent(t *testing.T) {
+	p := newPicker()
+	p.height = 8
+	p.inventory = []Agent{
+		{Pane: "%0", Status: "idle", Session: "app", Title: "First"},
+		{Pane: "%1", Status: "idle", Session: "app", Title: "Second"},
+		{Pane: "%2", Status: "idle", Session: "app", Title: "Third"},
+		{Pane: "%3", Status: "idle", Session: "app", Title: "Fourth"},
+	}
+	p.setAgents()
+	click := func(x, y int) tea.MouseClickMsg {
+		return tea.MouseClickMsg(tea.Mouse{X: x, Y: y, Button: tea.MouseLeft})
+	}
+	if p.View().OnMouse(click(4, 2)) != nil {
+		t.Fatal("clicking a project heading selected an agent")
+	}
+	p.cursor = 3
+	p.preview = "Fourth pane output"
+	view := p.View()
+	if view.OnMouse(click(40, 2)) != nil {
+		t.Fatal("clicking the preview selected an agent")
+	}
+	cmd := view.OnMouse(click(4, 2))
+	if cmd == nil {
+		t.Fatal("clicking a visible details row did not select its agent")
+	}
+	model, capture := p.Update(cmd())
+	p = model.(picker)
+	if p.selectedPane() != "%1" || p.preview != "" || capture == nil {
+		t.Fatalf("click should select the second pane and refresh its preview, got %q", p.selectedPane())
 	}
 }
 

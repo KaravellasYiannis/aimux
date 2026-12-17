@@ -3,9 +3,9 @@ package main
 import (
 	"crypto/rand"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -15,26 +15,35 @@ import (
 )
 
 const (
-	reset  = "\x1b[0m"
-	green  = "\x1b[32m"
-	red    = "\x1b[31m"
-	yellow = "\x1b[33m"
-	cyan   = "\x1b[36m"
-	dim    = "\x1b[2m"
-	bold   = "\x1b[1m"
+	reset = "\x1b[0m"
+	green = "\x1b[32m"
+	red   = "\x1b[31m"
+	dim   = "\x1b[2m"
+	bold  = "\x1b[1m"
 )
 
 var (
-	selected      = ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 38, G: 61, B: 57}).String()
+	selected    = ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 60, G: 60, B: 60}).String()
+	titleColors = [...]ansi.RGBColor{
+		{R: 228, G: 214, B: 103},
+		{R: 220, G: 159, B: 199},
+		{R: 170, G: 163, B: 219},
+		{R: 125, G: 204, B: 212},
+		{R: 242, G: 156, B: 116},
+		{R: 145, G: 175, B: 229},
+	}
 	workingFrames = [...]string{"◐", "◓", "◑", "◒"}
 )
 
 type picker struct {
+	inventory     []Agent
 	agents        []Agent
 	cursor        int
 	width, height int
+	needsOnly     bool
+	home          string
 
-	gitLookups map[string]*string
+	gitLookups map[string]*GitInfo
 
 	preview                        string
 	previewTop                     int
@@ -50,6 +59,8 @@ type inventoryMsg struct {
 	err    error
 }
 
+type selectAgentMsg string
+
 type (
 	inventoryTick struct{}
 	previewMsg    struct {
@@ -61,7 +72,8 @@ type (
 type (
 	previewTick struct{}
 	gitMsg      struct {
-		path, info string
+		path string
+		info GitInfo
 	}
 )
 
@@ -82,7 +94,8 @@ func pick() error {
 }
 
 func newPicker() picker {
-	return picker{width: 100, height: 24, gitLookups: map[string]*string{}, follow: true}
+	home, _ := os.UserHomeDir()
+	return picker{width: 100, height: 24, home: home, gitLookups: map[string]*GitInfo{}, follow: true}
 }
 
 func (p picker) Init() tea.Cmd { return loadInventoryCmd }
@@ -112,7 +125,7 @@ func previewTickCmd(inputMode bool) tea.Cmd {
 }
 
 func gitCmd(path string) tea.Cmd {
-	return func() tea.Msg { return gitMsg{path, gitInfoDisplay(path)} }
+	return func() tea.Msg { return gitMsg{path, gitInfo(path)} }
 }
 
 func switchPaneCmd(pane string) tea.Cmd {
@@ -171,6 +184,17 @@ func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		p.width, p.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
 		return p.updateKey(msg)
+	case selectAgentMsg:
+		if !p.inputMode && !p.inputBusy {
+			for i, agent := range p.agents {
+				if agent.Pane == string(msg) && i != p.cursor {
+					p.cursor = i
+					p.resetPreview()
+					cmd := p.requestPreview()
+					return p, cmd
+				}
+			}
+		}
 	case tea.PasteMsg:
 		if pane := p.selectedPane(); p.inputMode && pane != "" && msg.Content != "" {
 			cmd := p.enqueueInput(pasteCmd(pane, msg.Content))
@@ -199,6 +223,7 @@ func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return p, cmd
 	case gitMsg:
 		p.gitLookups[msg.path] = &msg.info
+		p.setAgents()
 	case error:
 		p.err = msg
 	case switchMsg:
@@ -215,7 +240,8 @@ func (p *picker) finishInventory(msg inventoryMsg) tea.Cmd {
 	}
 	cmds := []tea.Cmd{inventoryTickCmd()}
 	selected := p.selectedPane()
-	p.setAgents(msg.agents, selected, p.cursor)
+	p.inventory = msg.agents
+	p.setAgents()
 	for _, agent := range msg.agents {
 		if _, started := p.gitLookups[agent.Path]; agent.Path != "" && !started {
 			p.gitLookups[agent.Path] = nil
@@ -266,6 +292,9 @@ func (p picker) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch key {
 	case "q", "esc":
 		return p, tea.Quit
+	case "tab", "shift+tab", "left", "right":
+		p.needsOnly = !p.needsOnly
+		p.setAgents()
 	case "i":
 		if before != "" {
 			p.inputMode = true
@@ -339,13 +368,6 @@ func inputKey(msg tea.KeyPressMsg) (string, bool) {
 	return "", false
 }
 
-func (p picker) gitDisplay(path string) string {
-	if info := p.gitLookups[path]; info != nil {
-		return *info
-	}
-	return ""
-}
-
 func (p *picker) enqueueInput(cmd tea.Cmd) tea.Cmd {
 	// Bubble Tea runs commands concurrently; Enter must not overtake a dialog choice.
 	p.inputQueue = append(p.inputQueue, cmd)
@@ -384,15 +406,37 @@ func (p picker) selectedPane() string {
 	return p.agents[p.cursor].Pane
 }
 
-func (p *picker) setAgents(agents []Agent, selected string, oldCursor int) {
-	slices.SortStableFunc(agents, func(a, b Agent) int { return statusRank(a.Status) - statusRank(b.Status) })
-	p.agents = agents
-	if len(agents) == 0 {
-		p.cursor = 0
-		return
+func needsAttention(agent Agent) bool {
+	return agent.Status == "blocked" || agent.Status == "done"
+}
+
+func (p picker) project(agent Agent) string {
+	if info := p.gitLookups[agent.Path]; info != nil && info.root != "" {
+		return info.root
 	}
-	p.cursor = min(oldCursor, len(agents)-1)
-	for i, agent := range agents {
+	if agent.Path != "" {
+		return agent.Path
+	}
+	return agent.Session
+}
+
+func (p *picker) setAgents() {
+	selected := p.selectedPane()
+	keepInputPane := p.inputMode || p.inputBusy
+	p.agents = p.agents[:0]
+	for _, agent := range p.inventory {
+		if !p.needsOnly || needsAttention(agent) || (keepInputPane && agent.Pane == selected) {
+			p.agents = append(p.agents, agent)
+		}
+	}
+	slices.SortStableFunc(p.agents, func(a, b Agent) int {
+		if order := strings.Compare(p.project(a), p.project(b)); order != 0 {
+			return order
+		}
+		return statusRank(a.Status) - statusRank(b.Status)
+	})
+	p.cursor = min(p.cursor, max(0, len(p.agents)-1))
+	for i, agent := range p.agents {
 		if agent.Pane == selected {
 			p.cursor = i
 			return
@@ -413,91 +457,194 @@ func (p *picker) scrollPreview(delta int) {
 	}
 }
 
-func (p picker) panelHeights() (list, preview int) {
-	available := max(2, p.height-4)
-	list = max(1, available*30/100)
-	return list, max(1, available-list)
+func (p picker) panelSizes() (listWidth, listHeight, previewWidth, previewHeight int) {
+	const (
+		previewBorderRows = 2
+		footerRows        = 1
+	)
+	available := max(0, p.height-previewBorderRows-footerRows)
+	if p.width >= 76 {
+		listWidth = min(36, p.width/3)
+		return listWidth, max(0, p.height-footerRows), p.width - listWidth - 1, available
+	}
+	listHeight = min(max(0, available-1), max(5, available*2/5))
+	return p.width, listHeight, p.width, available - listHeight
 }
 
 func (p picker) bodyHeight() int {
-	_, preview := p.panelHeights()
+	_, _, _, preview := p.panelSizes()
 	return preview
 }
 
 func (p picker) View() tea.View {
-	listHeight, previewHeight := p.panelHeights()
-	visible := p.agents
-	numberWidth, statusWidth, sessionWidth, gitWidth, timeWidth := 3, 6, 7, 6, 8
-	for i, agent := range visible {
-		numberWidth = max(numberWidth, 2+len(strconv.Itoa(i+1)))
-		statusWidth = max(statusWidth, ansi.StringWidth(statusLabel(agent.Status)))
-		sessionWidth = max(sessionWidth, ansi.StringWidth(agent.Session))
-		gitWidth = max(gitWidth, ansi.StringWidth(p.gitDisplay(agent.Path)))
-		timeWidth = max(timeWidth, ansi.StringWidth(activeFor(agent.Started)))
-	}
-	numberWidth += 3
-	statusWidth += 3
-	sessionWidth += 3
-	gitWidth += 3
-	timeWidth += 3
-	columns := fit(bold+"  #"+reset, numberWidth) + fit(bold+"SESSION"+reset, sessionWidth) + fit(bold+"STATUS"+reset, statusWidth) + fit(bold+"BRANCH"+reset, gitWidth) + fit(bold+"TIME"+reset, timeWidth) + bold + "TITLE" + reset
-	rows := make([]string, listHeight)
-	start := max(0, p.cursor-listHeight+1)
-	for row := range listHeight {
-		i := start + row
-		entry := ""
-		isSelected := false
-		if i < len(visible) {
-			agent := visible[i]
-			number := "  " + cyan + strconv.Itoa(i+1) + reset
-			if i == p.cursor {
-				number = "> " + cyan + strconv.Itoa(i+1) + reset
-				isSelected = true
-			}
-			title := agent.Title
-			if title == "" {
-				title = "-"
-			}
-			entry = fit(number, numberWidth) + fit(agent.Session, sessionWidth) + fit(statusLabel(agent.Status), statusWidth) + fit(p.gitDisplay(agent.Path), gitWidth) + fit(activeFor(agent.Started), timeWidth) + title
-		} else if len(visible) == 0 && row == 0 {
-			entry = "No registered agents"
-		}
-		rows[row] = fit(entry, p.width)
-		if isSelected {
-			rows[row] = selected + strings.ReplaceAll(rows[row], reset, reset+selected) + reset
+	listWidth, listHeight, previewWidth, previewHeight := p.panelSizes()
+	list := p.agentList(listWidth, listHeight)
+	preview := p.previewPanel(previewWidth, previewHeight)
+	sideBySide := listWidth < p.width
+	lines := make([]string, len(list))
+	for i, row := range list {
+		lines[i] = row.text
+		if sideBySide {
+			lines[i] += " " + preview[i]
 		}
 	}
-
-	footer := "  j/k move  Enter switch  i input  q quit  Ctrl-U/D preview  Ctrl-S mark seen  Ctrl-X delete"
-	border, label := dim, " Preview "
+	if !sideBySide {
+		lines = append(lines, preview...)
+	}
+	footer := "↑↓ move · Tab filter · Enter jump · i input · q quit · Ctrl-U/D scroll · Ctrl-S seen · Ctrl-X kill"
 	if p.inputMode {
 		footer = "Esc exit input mode"
+	}
+	if p.err != nil {
+		footer = p.err.Error()
+	}
+	lines = append(lines, fit(footer, p.width))
+	view := tea.NewView(strings.Join(lines[:min(len(lines), max(0, p.height))], "\n"))
+	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
+	view.OnMouse = func(msg tea.MouseMsg) tea.Cmd {
+		click, ok := msg.(tea.MouseClickMsg)
+		if !ok || click.Button != tea.MouseLeft ||
+			click.X < 0 || click.X >= listWidth || click.Y < 0 || click.Y >= len(list) {
+			return nil
+		}
+		pane := list[click.Y].pane
+		if pane == "" {
+			return nil
+		}
+		return func() tea.Msg { return selectAgentMsg(pane) }
+	}
+	return view
+}
+
+type agentListRow struct {
+	text, pane string
+}
+
+func (p picker) agentList(width, height int) []agentListRow {
+	attention := 0
+	for _, agent := range p.inventory {
+		if needsAttention(agent) {
+			attention++
+		}
+	}
+	all := fmt.Sprintf(" All %d ", len(p.inventory))
+	needs := fmt.Sprintf(" Needs you %d ", attention)
+	const reverse = "\x1b[7m"
+	if p.needsOnly {
+		needs = reverse + needs + reset
+	} else {
+		all = reverse + all + reset
+	}
+	headers := []string{all + " " + needs, dim + strings.Repeat("─", max(0, width)) + reset}
+	var rows []agentListRow
+	selectedRow := 0
+	for first := 0; first < len(p.agents); {
+		project := p.project(p.agents[first])
+		end := first + 1
+		for end < len(p.agents) && p.project(p.agents[end]) == project {
+			end++
+		}
+		if first > 0 {
+			rows = append(rows, agentListRow{})
+		}
+		label := project
+		if label == p.home && p.home != "" {
+			label = "~"
+		} else if rel, ok := strings.CutPrefix(label, p.home+string(os.PathSeparator)); p.home != "" && ok {
+			label = "~/" + rel
+		}
+		rows = append(rows, agentListRow{text: dim + fmt.Sprintf("%s  %d", pickerText(label), end-first) + reset})
+		for i := first; i < end; i++ {
+			agent := p.agents[i]
+			title := pickerText(agent.Title)
+			if title == "" {
+				title = pickerText(agent.Target)
+			}
+			titleRow := statusMarker(agent.Status) + " " + titleColor(agent.Pane) + title + reset
+			details := "    " + dim + agent.Status + reset
+			if info := p.gitLookups[agent.Path]; info != nil && info.branch != "" {
+				details += fmt.Sprintf("%s · %s%s %s+%d%s/%s-%d%s", dim, pickerText(info.branch), reset, green, info.added, reset, red, info.removed, reset)
+			}
+			if i == p.cursor {
+				selectedRow = len(rows)
+				titleRow, details = highlight("› "+titleRow, width), highlight(details, width)
+			} else {
+				titleRow = "  " + titleRow
+			}
+			rows = append(rows, agentListRow{titleRow, agent.Pane}, agentListRow{details, agent.Pane})
+		}
+		first = end
+	}
+	if len(rows) == 0 {
+		message := "No registered agents"
+		if p.needsOnly {
+			message = "No agents need your attention"
+		}
+		rows = append(rows, agentListRow{text: dim + message + reset})
+	}
+	body := max(0, height-len(headers))
+	start := max(0, selectedRow-max(0, body-2))
+	lines := make([]agentListRow, height)
+	for i := range lines {
+		if i < len(headers) {
+			lines[i].text = headers[i]
+		} else if row := start + i - len(headers); row < len(rows) {
+			lines[i] = rows[row]
+		}
+		lines[i].text = fit(ansi.Truncate(lines[i].text, width, "…"), width)
+	}
+	return lines
+}
+
+func highlight(line string, width int) string {
+	line = fit(ansi.Truncate(line, width, "…"), width)
+	return selected + strings.ReplaceAll(line, reset, reset+selected) + reset
+}
+
+func titleColor(pane string) string {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(pane))
+	color := titleColors[hash.Sum32()%uint32(len(titleColors))]
+	return ansi.Style{}.ForegroundColor(color).String()
+}
+
+func (p picker) previewPanel(width, height int) []string {
+	border, label := dim, " Preview "
+	if p.inputMode {
 		border, label = green, " INPUT "
 	}
-	innerWidth := max(0, p.width-2)
-	lines := previewLines(p.preview)
-	startLine := p.previewTop
-	if p.follow {
-		startLine = max(0, len(lines)-previewHeight)
+	if p.selectedPane() != "" {
+		agent := p.agents[p.cursor]
+		label += "· " + pickerText(agent.Session) + " · " + activeFor(agent.Started) + " "
 	}
-	preview := make([]string, previewHeight)
-	for row := range previewHeight {
+	label = ansi.Truncate(label, max(0, width-4), "…")
+	innerWidth := max(0, width-2)
+	lines := previewLines(p.preview)
+	lastPage := max(0, len(lines)-height)
+	startLine := min(p.previewTop, lastPage)
+	if p.follow {
+		startLine = lastPage
+	}
+	top := fit(border+"┌─"+reset+bold+label+reset+border+strings.Repeat("─", max(0, width-ansi.StringWidth(label)-3))+"┐"+reset, width)
+	preview := []string{top}
+	for row := range height {
 		line := ""
 		if i := startLine + row; i < len(lines) {
 			line = lines[i]
 		}
-		preview[row] = border + "│" + reset + fit(line, innerWidth) + border + "│" + reset
+		preview = append(preview, fit(border+"│"+reset+fit(line, innerWidth)+border+"│"+reset, width))
 	}
-	top := fit(border+"┌─"+reset+bold+label+reset+border+strings.Repeat("─", max(0, p.width-ansi.StringWidth(label)-3))+"┐"+reset, p.width)
-	bottom := fit(border+"└"+strings.Repeat("─", innerWidth)+"┘"+reset, p.width)
-	if p.err != nil {
-		footer = p.err.Error()
-	}
-	content := fit(columns, p.width) + "\n" + strings.Join(rows, "\n") + "\n" +
-		top + "\n" + strings.Join(preview, "\n") + "\n" + bottom + "\n" + fit(footer, p.width)
-	view := tea.NewView(content)
-	view.AltScreen = true
-	return view
+	return append(preview, fit(border+"└"+strings.Repeat("─", innerWidth)+"┘"+reset, width))
+}
+
+func pickerText(text string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, ansi.Strip(text)))
 }
 
 func previewLines(preview string) []string {
@@ -516,16 +663,16 @@ func fit(value string, width int) string {
 	return value + strings.Repeat(" ", max(0, width-ansi.StringWidth(value)))
 }
 
-func statusLabel(status string) string {
+func statusMarker(status string) string {
 	switch status {
 	case "working":
-		return yellow + workingFrames[time.Now().UnixMilli()/500%int64(len(workingFrames))] + " working" + reset
+		return "\x1b[93m" + workingFrames[time.Now().UnixMilli()/500%int64(len(workingFrames))] + reset
 	case "blocked":
-		return red + "! blocked" + reset
+		return "\x1b[91m●" + reset
 	case "done":
-		return green + "● done   " + reset
+		return "\x1b[92m●" + reset
 	default:
-		return dim + "○ idle   " + reset
+		return dim + "○" + reset
 	}
 }
 
@@ -548,9 +695,4 @@ func activeFor(started int64) string {
 	}
 	elapsed := time.Duration(max(int64(0), time.Now().Unix()-started/1000)) * time.Second
 	return fmt.Sprintf("%02d:%02d:%02d", elapsed/time.Hour, elapsed/time.Minute%60, elapsed/time.Second%60)
-}
-
-func gitInfoDisplay(path string) string {
-	info := gitInfo(path)
-	return yellow + info.branch + reset + "(" + green + "+" + strconv.Itoa(info.added) + reset + "/" + red + "-" + strconv.Itoa(info.removed) + reset + ")"
 }
