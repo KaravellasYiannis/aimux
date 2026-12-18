@@ -28,16 +28,12 @@ run_case() {
   fi
 }
 
-ws='"workspacePaths":["/home/u/repo"],"artifactDirectoryPath":"/home/u/.brain","conversationId":"conv-1"'
-run_case "ask_question" pretool "{$ws,\"toolCall\":{\"name\":\"ask_question\",\"args\":{}}}" "{}" "session conv-1 blocked"
-run_case "run_command_bypass" pretool "{$ws,\"toolCall\":{\"name\":\"run_command\",\"args\":{\"BypassSandbox\":true,\"CommandLine\":\"git status\"}}}" "{}" "session conv-1 blocked"
-run_case "run_command_sandboxed" pretool "{$ws,\"toolCall\":{\"name\":\"run_command\",\"args\":{\"BypassSandbox\":false,\"CommandLine\":\"go test\"}}}" "{}" ""
-run_case "run_command_default" pretool "{$ws,\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"go test\"}}}" "{}" ""
-run_case "edit_in_workspace" pretool "{$ws,\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"/home/u/repo/ui.go\"}}}" "{}" ""
-run_case "edit_in_artifacts" pretool "{$ws,\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"/home/u/.brain/plan.md\"}}}" "{}" ""
-run_case "edit_prefix_trap" pretool "{$ws,\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"/home/u/repo2/ui.go\"}}}" "{}" "session conv-1 blocked"
-run_case "write_outside" pretool "{$ws,\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Path\":\"/home/u/other/file.txt\"}}}" "{}" "session conv-1 blocked"
-run_case "other_tool" pretool "{$ws,\"toolCall\":{\"name\":\"read_file\",\"args\":{\"Path\":\"/etc/hosts\"}}}" "{}" ""
-run_case "post_tool_working" working "{$ws,\"toolCall\":{\"name\":\"run_command\",\"args\":{}}}" "{}" "session conv-1 working"
-run_case "stop_done" stop "{$ws,\"fullyIdle\":true}" '{"decision":"allow"}' "session conv-1 done"
-run_case "stop_working" stop "{$ws,\"fullyIdle\":false}" '{"decision":"allow"}' "session conv-1 working"
+root='"conversationId":"conv-1","rootConversationId":"conv-1"'
+sub='"conversationId":"conv-sub","rootConversationId":"conv-1"'
+
+run_case "working" working "{$root}" "{}" "session conv-1 working"
+run_case "blocked" blocked "{$root}" "{}" "session conv-1 blocked"
+run_case "stop_done" stop "{$root,\"fullyIdle\":true}" '{"decision":"allow"}' "session conv-1 done"
+run_case "stop_working" stop "{$root,\"fullyIdle\":false}" '{"decision":"allow"}' "session conv-1 working"
+run_case "subagent_working_ignored" working "{$sub}" "{}" ""
+run_case "subagent_stop_ignored" stop "{$sub,\"fullyIdle\":true}" '{"decision":"allow"}' ""
