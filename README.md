@@ -92,6 +92,7 @@ Adapters use `TMUX` and `TMUX_PANE` to target the agent's pane.
 - **Codex CLI:** Install [the hooks](integrations/codex/hooks.json) as
   `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`). If the file already exists,
   merge the entries into its `hooks` object. Trust them in `/hooks`.
+- **Antigravity CLI:** [Install the hook plugin](integrations/antigravity/README.md).
 
 ## Controls
 

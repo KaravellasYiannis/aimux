@@ -1,0 +1,49 @@
+{
+  "aimux": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./aimux-hook.sh idle",
+        "timeout": 2
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./aimux-hook.sh working",
+        "timeout": 2
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "ask_question|run_command|edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./aimux-hook.sh pretool",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "ask_question|run_command|edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./aimux-hook.sh working",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./aimux-hook.sh stop",
+        "timeout": 2
+      }
+    ]
+  }
+}
