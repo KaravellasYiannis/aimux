@@ -7,7 +7,7 @@ See live status across every session · Preview output · Type directly into blo
 
 </div>
 
-https://github.com/user-attachments/assets/2f06577c-1f11-4d70-bac5-dfa930ecedfc
+https://github.com/user-attachments/assets/a91ff32a-b927-4b36-b0c8-cf40bb562fad
 
 ---
 
