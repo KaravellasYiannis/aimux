@@ -146,7 +146,7 @@ func loadPopupColors() tea.Msg {
 		return nil
 	}
 	background, foreground := parts[1], parts[2]
-	for _, style := range strings.Split(parts[0], ",") {
+	for style := range strings.SplitSeq(parts[0], ",") {
 		key, value, _ := strings.Cut(strings.TrimSpace(style), "=")
 		if value == "default" {
 			continue
@@ -218,8 +218,8 @@ func sendKeyCmd(pane, key string, literal bool) tea.Cmd {
 		args := []string{"send-keys", "-t", pane}
 		if literal {
 			args = append(args, "-l")
-			if strings.HasSuffix(key, ";") {
-				key = strings.TrimSuffix(key, ";") + `\;`
+			if before, ok := strings.CutSuffix(key, ";"); ok {
+				key = before + `\;`
 			}
 		}
 		_, err := tmuxExec(append(args, key)...)
@@ -725,8 +725,7 @@ func (p picker) agentList(width, height int) []agentListRow {
 				selectedRow = len(rows)
 				prefix = "› "
 			}
-			row := agentListRow{pane: agent.Pane, selected: i == p.cursor, working: agent.Status == "working"}
-			row.text = prefix + titleRow
+			row := agentListRow{text: prefix + titleRow, pane: agent.Pane, selected: i == p.cursor, working: agent.Status == "working"}
 			rows = append(rows, row)
 			row.text = details
 			rows = append(rows, row)
@@ -781,7 +780,7 @@ func sweepRow(line string, width int, at time.Time, base, foreground color.Color
 			proximity := max(0, 1-max(distance, -distance)/radius)
 			level := int(levels*proximity*proximity*(3-2*proximity) + 0.5)
 			if level != previous {
-				style := ansi.Style{}.DefaultBackgroundColor()
+				style := ansi.Style{}.BackgroundColor(nil)
 				if isSelected || level > 0 {
 					amount := peak * float64(level) / levels
 					style = ansi.Style{}.BackgroundColor(ansi.RGBColor{
