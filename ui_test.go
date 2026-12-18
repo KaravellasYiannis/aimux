@@ -154,6 +154,96 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 	}
 }
 
+func TestPickerSearch(t *testing.T) {
+	p := newPicker()
+	p.home = "/home/user"
+	p.inventory = []Agent{
+		{Pane: "%0", Status: "idle", Path: "/home/user/alpha", Title: "Fix parser"},
+		{Pane: "%1", Status: "blocked", Path: "/home/user/beta", Title: "Build jacket"},
+		{Pane: "%2", Status: "done", Path: "/home/user/gamma", Title: "Write docs"},
+	}
+	p.gitLookups["/home/user/gamma"] = &GitInfo{root: "/home/user/gamma", branch: "feat/search"}
+	p.setAgents()
+	p.cursor = 2
+
+	model, _ := p.Update(tea.KeyPressMsg(tea.Key{Code: '/', Text: "/"}))
+	p = model.(picker)
+	if !p.searching || p.selectedPane() != "%2" {
+		t.Fatalf("expected search mode preserving selection, got searching=%t pane=%q", p.searching, p.selectedPane())
+	}
+	view := p.View()
+	lines := strings.Split(ansi.Strip(view.Content), "\n")
+	if len(lines) < 3 || !strings.HasPrefix(lines[2], "Search › ") {
+		t.Fatalf("expected search bar on row 2:\n%s", ansi.Strip(view.Content))
+	}
+	if view.Cursor == nil || view.Cursor.X != 9 || view.Cursor.Y != 2 {
+		t.Fatalf("expected cursor at (9, 2), got %+v", view.Cursor)
+	}
+
+	for _, r := range "j" {
+		model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: r, Text: string(r)}))
+		p = model.(picker)
+	}
+	if p.search != "j" || len(p.agents) != 1 || p.selectedPane() != "%1" {
+		t.Fatalf("printable j should filter instead of moving cursor: search=%q agents=%+v", p.search, p.agents)
+	}
+
+	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
+	p = model.(picker)
+	if p.search != "" || len(p.agents) != 3 {
+		t.Fatalf("backspace should clear query and restore all agents: search=%q len=%d", p.search, len(p.agents))
+	}
+
+	model, _ = p.Update(tea.PasteMsg{Content: "feat/search\n"})
+	p = model.(picker)
+	if p.search != "feat/search" || len(p.agents) != 1 || p.selectedPane() != "%2" {
+		t.Fatalf("paste should match git branch: search=%q agents=%+v", p.search, p.agents)
+	}
+
+	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: 'z', Text: "z"}))
+	p = model.(picker)
+	if len(p.agents) != 0 || !strings.Contains(ansi.Strip(p.View().Content), "No matching agents") {
+		t.Fatalf("expected empty search message:\n%s", ansi.Strip(p.View().Content))
+	}
+
+	p.previewBusy = false
+	model, cmd := p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
+	p = model.(picker)
+	if p.searching || p.search != "" || p.selectedPane() != "%2" || cmd == nil {
+		t.Fatalf("esc should exit search and restore pre-search selection: searching=%t pane=%q cmd=%v", p.searching, p.selectedPane(), cmd)
+	}
+
+	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: '/', Text: "/"}))
+	p = model.(picker)
+	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
+	p = model.(picker)
+	if p.selectedPane() != "%1" {
+		t.Fatalf("up arrow should move selection while searching, got %q", p.selectedPane())
+	}
+	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	p = model.(picker)
+	if p.selectedPane() != "%2" {
+		t.Fatalf("down arrow should move selection while searching, got %q", p.selectedPane())
+	}
+	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEscape}))
+	p = model.(picker)
+
+	p.width = 40
+	model, _ = p.Update(tea.KeyPressMsg(tea.Key{Code: '/', Text: "/"}))
+	p = model.(picker)
+	longQuery := "abcdefghijklmnopqrstuvwxyz0123456789"
+	model, _ = p.Update(tea.PasteMsg{Content: longQuery})
+	p = model.(picker)
+	view = p.View()
+	searchRow := strings.Split(ansi.Strip(view.Content), "\n")[2]
+	if !strings.Contains(searchRow, "56789") || strings.Contains(searchRow, "abcd") {
+		t.Fatalf("expected search bar to show trailing visible suffix, got %q", searchRow)
+	}
+	if view.Cursor == nil || view.Cursor.Y != 2 || view.Cursor.X >= 40 {
+		t.Fatalf("cursor out of bounds for long query: %+v", view.Cursor)
+	}
+}
+
 func TestPickerActiveOrdersAgentsByStatus(t *testing.T) {
 	p := newPicker()
 	p.inventory = []Agent{

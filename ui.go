@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -26,6 +27,7 @@ const (
 const pickerKeys = `Picker keys
 
 ↑ / ↓, k / j, click   Select agent
+/                      Search agents
 Tab / Shift+Tab, ← / →  Switch filter
 gg / G                 Select first / last agent
 Enter                  Jump to pane
@@ -40,6 +42,7 @@ var (
 	selectedBackground = ansi.RGBColor{R: 60, G: 60, B: 60}
 	selected           = ansi.Style{}.BackgroundColor(selectedBackground).String()
 	selectedTab        = ansi.Style{}.Bold().ForegroundColor(ansi.Black).BackgroundColor(ansi.RGBColor{R: 93, G: 149, B: 230}).String()
+	searchPrompt       = ansi.Style{}.Bold().ForegroundColor(ansi.Cyan).String()
 	titleColors        = [...]ansi.RGBColor{
 		{R: 223, G: 216, B: 165},
 		{R: 217, G: 185, B: 206},
@@ -59,8 +62,11 @@ type picker struct {
 	activeOnly    bool
 	pendingG      bool
 	home          string
-	helpOpen      bool
-	helpTop       int
+	helpOpen        bool
+	helpTop         int
+	searching       bool
+	search          string
+	browseSelection string
 
 	gitLookups map[string]*GitInfo
 
@@ -303,6 +309,17 @@ func (p picker) update(message tea.Msg) (picker, tea.Cmd) {
 			cmd := p.enqueueInput(pasteCmd(pane, msg.Content))
 			return p, cmd
 		}
+		if p.searching && msg.Content != "" {
+			if text := pickerText(msg.Content); text != "" {
+				before := p.selectedPane()
+				p.search += text
+				p.applySearch()
+				if p.selectedPane() != before {
+					p.resetPreview()
+					return p, p.requestPreview()
+				}
+			}
+		}
 	case inventoryTick:
 		return p, loadInventoryCmd
 	case inventoryMsg:
@@ -405,9 +422,60 @@ func (p picker) updateKey(msg tea.KeyPressMsg) (picker, tea.Cmd) {
 	}
 
 	before := p.selectedPane()
+	if p.searching {
+		switch key {
+		case "esc":
+			restore := p.browseSelection
+			p.searching, p.search, p.browseSelection = false, "", ""
+			p.setAgents()
+			if restore != "" {
+				for i, agent := range p.agents {
+					if agent.Pane == restore {
+						p.cursor = i
+						break
+					}
+				}
+			}
+		case "up":
+			if p.cursor > 0 {
+				p.cursor--
+			}
+		case "down":
+			if p.cursor < len(p.agents)-1 {
+				p.cursor++
+			}
+		case "ctrl+u":
+			p.scrollPreview(-max(1, p.bodyHeight()/2))
+		case "ctrl+d":
+			p.scrollPreview(max(1, p.bodyHeight()/2))
+		case "enter":
+			if before != "" {
+				return p, switchPaneCmd(before)
+			}
+		case "backspace":
+			if len(p.search) > 0 {
+				_, size := utf8.DecodeLastRuneInString(p.search)
+				p.search = p.search[:len(p.search)-size]
+				p.applySearch()
+			}
+		default:
+			if text := plainTextKey(msg); text != "" {
+				p.search += text
+				p.applySearch()
+			}
+		}
+		if p.selectedPane() != before {
+			p.resetPreview()
+			return p, p.requestPreview()
+		}
+		return p, nil
+	}
 	switch key {
 	case "?":
 		p.helpOpen, p.helpTop = true, 0
+	case "/":
+		p.browseSelection = before
+		p.searching, p.search = true, ""
 	case "q", "esc":
 		return p, tea.Quit
 	case "tab", "shift+tab", "left", "right":
@@ -544,12 +612,50 @@ func (p picker) project(agent Agent) string {
 	return agent.Session
 }
 
+func plainTextKey(msg tea.KeyPressMsg) string {
+	key := msg.Key()
+	if key.Text != "" && key.Mod&(tea.ModCtrl|tea.ModAlt) == 0 {
+		return key.Text
+	}
+	const textMods = tea.ModShift | tea.ModCapsLock | tea.ModNumLock | tea.ModScrollLock
+	if key.Mod&^textMods == 0 && unicode.IsPrint(key.Code) {
+		return string(key.Code)
+	}
+	return ""
+}
+
+func (p *picker) applySearch() {
+	p.setAgents()
+	p.cursor = 0
+}
+
+func (p picker) matchesSearch(agent Agent, query string) bool {
+	if query == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(agent.Title), query) ||
+		strings.Contains(strings.ToLower(agent.Target), query) ||
+		strings.Contains(strings.ToLower(agent.Session), query) ||
+		strings.Contains(strings.ToLower(agent.Path), query) ||
+		strings.Contains(strings.ToLower(p.project(agent)), query) ||
+		strings.Contains(strings.ToLower(agent.Pane), query) ||
+		strings.Contains(strings.ToLower(agent.Status), query) {
+		return true
+	}
+	if info := p.gitLookups[agent.Path]; info != nil && info.branch != "" {
+		return strings.Contains(strings.ToLower(info.branch), query)
+	}
+	return false
+}
+
 func (p *picker) setAgents() {
 	selected := p.selectedPane()
 	keepInputPane := p.inputMode || p.inputBusy
+	query := strings.ToLower(p.search)
 	p.agents = p.agents[:0]
 	for _, agent := range p.inventory {
-		if !p.activeOnly || showsInActive(agent) || (keepInputPane && agent.Pane == selected) {
+		if (!p.activeOnly || showsInActive(agent) || (keepInputPane && agent.Pane == selected)) &&
+			(!p.searching || p.matchesSearch(agent, query)) {
 			p.agents = append(p.agents, agent)
 		}
 	}
@@ -638,6 +744,13 @@ func (p picker) View() tea.View {
 	view := tea.NewView(strings.Join(lines[:min(len(lines), max(0, p.height))], "\n"))
 	view.AltScreen = true
 	view.MouseMode = tea.MouseModeCellMotion
+	if p.searching && len(list) > 2 && listWidth > 0 {
+		const prefix = "Search › "
+		prefixWidth := ansi.StringWidth(prefix)
+		available := max(0, listWidth-prefixWidth-1)
+		x := min(listWidth-1, prefixWidth+ansi.StringWidth(visibleSuffix(p.search, available)))
+		view.Cursor = tea.NewCursor(x, 2)
+	}
 	view.OnMouse = func(msg tea.MouseMsg) tea.Cmd {
 		click, ok := msg.(tea.MouseClickMsg)
 		if !ok || click.Button != tea.MouseLeft ||
@@ -690,7 +803,18 @@ func (p picker) agentList(width, height int) []agentListRow {
 	} else {
 		all = selectedTab + all + reset
 	}
-	headers := []string{all + " " + active, dim + strings.Repeat("─", max(0, width)) + reset}
+	headers := []agentListRow{
+		{text: all + " " + active},
+		{text: dim + strings.Repeat("─", max(0, width)) + reset},
+	}
+	if p.searching {
+		const prefix = "Search › "
+		available := max(0, width-ansi.StringWidth(prefix)-1)
+		headers = append(headers, agentListRow{
+			text:     searchPrompt + prefix + reset + visibleSuffix(p.search, available),
+			selected: true,
+		})
+	}
 	var rows []agentListRow
 	selectedRow := 0
 	for first := 0; first < len(p.agents); {
@@ -734,7 +858,9 @@ func (p picker) agentList(width, height int) []agentListRow {
 	}
 	if len(rows) == 0 {
 		message := "No registered agents"
-		if p.activeOnly {
+		if p.searching {
+			message = "No matching agents"
+		} else if p.activeOnly {
 			message = "No active agents"
 		}
 		rows = append(rows, agentListRow{text: dim + message + reset})
@@ -744,7 +870,7 @@ func (p picker) agentList(width, height int) []agentListRow {
 	lines := make([]agentListRow, height)
 	for i := range lines {
 		if i < len(headers) {
-			lines[i].text = headers[i]
+			lines[i] = headers[i]
 		} else if row := start + i - len(headers); row < len(rows) {
 			lines[i] = rows[row]
 		}
@@ -845,6 +971,24 @@ func previewLines(preview string) []string {
 		return nil
 	}
 	return strings.Split(preview, "\n")
+}
+
+func visibleSuffix(input string, available int) string {
+	if available <= 0 {
+		return ""
+	}
+	start := len(input)
+	width := 0
+	for start > 0 {
+		r, size := utf8.DecodeLastRuneInString(input[:start])
+		w := ansi.StringWidth(string(r))
+		if width+w > available {
+			break
+		}
+		width += w
+		start -= size
+	}
+	return input[start:]
 }
 
 func fit(value string, width int) string {
