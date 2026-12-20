@@ -51,7 +51,7 @@ var (
 		{R: 227, G: 187, B: 168},
 		{R: 180, G: 196, B: 223},
 	}
-	workingFrames = [...]string{"◐", "◓", "◑", "◒"}
+	workingFrames = [...]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 )
 
 type picker struct {
@@ -1002,7 +1002,7 @@ func fit(value string, width int) string {
 func statusMarker(status string) string {
 	switch status {
 	case "working":
-		return "\x1b[93m" + workingFrames[time.Now().UnixMilli()/500%int64(len(workingFrames))] + reset
+		return "\x1b[93m" + workingFrames[time.Now().UnixMilli()/80%int64(len(workingFrames))] + reset
 	case "blocked":
 		return "\x1b[91m●" + reset
 	case "done":

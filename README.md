@@ -31,7 +31,7 @@ Adapters use `TMUX` and `TMUX_PANE` to target the agent's pane.
 
 | State | Picker Marker | Tmux Tab | Command | Meaning |
 | :---: | :---: | :---: | --- | --- |
-| `working` | Yellow `◐◓◑◒` | Yellow | `aimux set working` | Agent is actively running |
+| `working` | Yellow `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Yellow | `aimux set working` | Agent is actively running |
 | `blocked` | Red `●` | Red | `aimux set blocked` | Waiting for user input or approval |
 | `done` | Green `●` | Green | `aimux set done` | Finished with unobserved output |
 | `idle` | Dim `○` | Gray | `aimux set idle` | Registered, no unobserved output |
