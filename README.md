@@ -7,7 +7,7 @@ See live status across every session · Preview output · Type directly into blo
 
 </div>
 
-https://github.com/user-attachments/assets/a91ff32a-b927-4b36-b0c8-cf40bb562fad
+https://github.com/user-attachments/assets/eade6746-179e-4316-8fb3-f2d6bb2aa324
 
 ---
 
@@ -32,9 +32,9 @@ Adapters use `TMUX` and `TMUX_PANE` to target the agent's pane.
 | State | Picker Marker | Tmux Tab | Command | Meaning |
 | :---: | :---: | :---: | --- | --- |
 | `working` | Yellow `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | Yellow | `aimux set working` | Agent is actively running |
-| `blocked` | Red `●` | Red | `aimux set blocked` | Waiting for user input or approval |
-| `done` | Green `●` | Green | `aimux set done` | Finished with unobserved output |
-| `idle` | Dim `○` | Gray | `aimux set idle` | Registered, no unobserved output |
+| `blocked` | Red `•` | Red | `aimux set blocked` | Waiting for user input or approval |
+| `done` | Green `•` | Green | `aimux set done` | Finished with unobserved output |
+| `idle` | Dim `·` | Gray | `aimux set idle` | Registered, no unobserved output |
 | *(exited)* | — | Default | `aimux clear` | Unregisters pane when agent exits |
 
 ---
