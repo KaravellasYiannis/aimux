@@ -39,8 +39,12 @@ Esc                    Exit input mode
 q / Esc / Ctrl+C       Quit picker`
 
 var (
-	selectedBackground = ansi.RGBColor{R: 60, G: 60, B: 60}
-	selected           = ansi.Style{}.BackgroundColor(selectedBackground).String()
+	selectedBackground = ansi.RGBColor{R: 42, G: 42, B: 42}
+	glowColors         = map[string]ansi.RGBColor{
+		"blocked": {R: 239, G: 108, B: 108},
+		"done":    {R: 158, G: 231, B: 122},
+		"working": {R: 235, G: 208, B: 107},
+	}
 	selectedTab        = ansi.Style{}.Bold().ForegroundColor(ansi.Black).BackgroundColor(ansi.RGBColor{R: 93, G: 149, B: 230}).String()
 	searchPrompt       = ansi.Style{}.Bold().ForegroundColor(ansi.Cyan).String()
 	titleColors        = [...]ansi.RGBColor{
@@ -261,7 +265,7 @@ func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	if layoutChanged {
 		width, height, _, _ := p.panelSizes()
 		if p.helpOpen || width == 0 || !slices.ContainsFunc(p.agentList(width, height), func(row agentListRow) bool {
-			return row.working && (row.selected || p.background != nil)
+			return row.status == "working" && (row.selected || p.background != nil)
 		}) {
 			p.sweepAt = time.Time{}
 		} else if p.sweepAt.IsZero() {
@@ -721,14 +725,23 @@ func (p picker) View() tea.View {
 	if sideBySide {
 		rowWidth++
 	}
+	selBg := p.selectionBg()
+	selStyle := ansi.Style{}.BackgroundColor(selBg).String()
 	lines := make([]string, len(list))
 	for i, row := range list {
 		line := fit(ansi.Truncate(row.text, listWidth, "…"), rowWidth)
+		base := p.background
+		if row.selected {
+			base = selBg
+		}
+		accent, hasGlow := glowColors[row.status]
 		switch {
-		case row.working && !p.sweepAt.IsZero() && (row.selected || p.background != nil):
-			line = sweepRow(line, rowWidth, p.sweepAt, p.background, p.foreground, row.selected)
+		case row.status == "working" && !p.sweepAt.IsZero() && base != nil:
+			line = sweepRow(line, rowWidth, p.sweepAt, base, accent, row.selected)
+		case hasGlow && row.status != "working" && base != nil:
+			line = glowRow(line, rowWidth, base, accent, row.selected)
 		case row.selected:
-			line = selected + strings.ReplaceAll(line, reset, reset+selected) + reset
+			line = selStyle + strings.ReplaceAll(line, reset, reset+selStyle) + reset
 		}
 		lines[i] = line
 		if sideBySide {
@@ -785,8 +798,8 @@ func (p picker) helpView() tea.View {
 }
 
 type agentListRow struct {
-	text, pane        string
-	selected, working bool
+	text, pane, status string
+	selected           bool
 }
 
 func (p picker) agentList(width, height int) []agentListRow {
@@ -839,17 +852,19 @@ func (p picker) agentList(width, height int) []agentListRow {
 			if title == "" {
 				title = pickerText(agent.Target)
 			}
-			titleRow := statusMarker(agent.Status) + " " + titleColor(agent.Pane) + title + reset
+			prefix := "  "
+			titleStyle := titleColor(agent.Pane)
+			if i == p.cursor {
+				selectedRow = len(rows)
+				prefix = bold + "› " + reset
+				titleStyle = bold + titleStyle
+			}
+			titleRow := statusMarker(agent.Status) + " " + titleStyle + title + reset
 			details := "    " + dim + agent.Status + reset
 			if info := p.gitLookups[agent.Path]; info != nil && info.branch != "" {
 				details += fmt.Sprintf("%s · %s%s %s+%d%s/%s-%d%s", dim, pickerText(info.branch), reset, green, info.added, reset, red, info.removed, reset)
 			}
-			prefix := "  "
-			if i == p.cursor {
-				selectedRow = len(rows)
-				prefix = "› "
-			}
-			row := agentListRow{text: prefix + titleRow, pane: agent.Pane, selected: i == p.cursor, working: agent.Status == "working"}
+			row := agentListRow{text: prefix + titleRow, pane: agent.Pane, status: agent.Status, selected: i == p.cursor}
 			rows = append(rows, row)
 			row.text = details
 			rows = append(rows, row)
@@ -878,45 +893,66 @@ func (p picker) agentList(width, height int) []agentListRow {
 	return lines
 }
 
-func sweepRow(line string, width int, at time.Time, base, foreground color.Color, isSelected bool) string {
-	if isSelected {
-		base = selectedBackground
+func (p picker) selectionBg() ansi.RGBColor {
+	if p.background == nil {
+		return selectedBackground
 	}
+	return blendRGB(p.background, p.foreground, 0.07)
+}
+
+func sweepRow(line string, width int, at time.Time, base color.Color, accent ansi.RGBColor, isSelected bool) string {
 	radius := max(1, float64(width)/2)
 	progress := float64(at.UnixMilli()%2800) / 2800
 	center := progress*(float64(width)+2*radius) - radius
-	const levels = 12
-	const peak = 0.45 * 0.14
-	br, bg, bb, _ := base.RGBA()
-	fr, fg, fb, _ := foreground.RGBA()
-	tint := func(base, text uint32, amount float64) uint8 {
-		return uint8((float64(base)+(float64(text)-float64(base))*amount)/257 + 0.5)
+	return tintRow(line, base, accent, isSelected, func(pos float64) float64 {
+		distance := pos - center
+		return smootherstep(max(0, 1-max(distance, -distance)/radius))
+	})
+}
+
+func glowRow(line string, width int, base color.Color, accent ansi.RGBColor, isSelected bool) string {
+	const maxTail = 12
+	tail := float64(min(maxTail, max(1, width-3)))
+	return tintRow(line, base, accent, isSelected, func(pos float64) float64 {
+		if t := 1 - max(0.0, pos-2)/tail; t > 0 {
+			return smootherstep(min(1.0, t))
+		}
+		return 0
+	})
+}
+
+func tintRow(line string, base color.Color, accent ansi.RGBColor, isSelected bool, intensityAt func(pos float64) float64) string {
+	const glowOpacity = 0.16
+	strength := 0.45
+	if isSelected {
+		strength *= 0.7
 	}
+	peak := strength * glowOpacity
+	baseRGB := blendRGB(base, base, 0)
 	var styled strings.Builder
 	var state byte
-	column, previous := 0, -1
+	column := 0
+	var previous color.Color
+	hasPrevious := false
 	for len(line) > 0 {
 		seq, cells, n, next := ansi.DecodeSequence(line, state, nil)
 		line, state = line[n:], next
 		if seq == reset {
-			previous = -1
+			hasPrevious = false
 		}
 		if cells > 0 {
-			distance := float64(column) + float64(cells-1)/2 - center
-			proximity := max(0, 1-max(distance, -distance)/radius)
-			level := int(levels*proximity*proximity*(3-2*proximity) + 0.5)
-			if level != previous {
-				style := ansi.Style{}.BackgroundColor(nil)
-				if isSelected || level > 0 {
-					amount := peak * float64(level) / levels
-					style = ansi.Style{}.BackgroundColor(ansi.RGBColor{
-						R: tint(br, fr, amount),
-						G: tint(bg, fg, amount),
-						B: tint(bb, fb, amount),
-					})
+			var bgColor color.Color
+			if amount := peak * intensityAt(float64(column)+float64(cells-1)/2); amount > 0 {
+				blended := blendRGB(base, accent, amount)
+				if isSelected || blended != baseRGB {
+					bgColor = blended
 				}
-				styled.WriteString(style.String())
-				previous = level
+			} else if isSelected {
+				bgColor = baseRGB
+			}
+			if !hasPrevious || bgColor != previous {
+				styled.WriteString(ansi.Style{}.BackgroundColor(bgColor).String())
+				previous, hasPrevious = bgColor, true
 			}
 			column += cells
 		}
@@ -924,6 +960,24 @@ func sweepRow(line string, width int, at time.Time, base, foreground color.Color
 	}
 	styled.WriteString(reset)
 	return styled.String()
+}
+
+func blendRGB(base, overlay color.Color, amount float64) ansi.RGBColor {
+	br, bg, bb, _ := base.RGBA()
+	or, og, ob, _ := overlay.RGBA()
+	return ansi.RGBColor{
+		R: tintChannel(br, or, amount),
+		G: tintChannel(bg, og, amount),
+		B: tintChannel(bb, ob, amount),
+	}
+}
+
+func tintChannel(base, overlay uint32, amount float64) uint8 {
+	return uint8((float64(base)+(float64(overlay)-float64(base))*amount)/257 + 0.5)
+}
+
+func smootherstep(value float64) float64 {
+	return value * value * value * (value*(value*6-15) + 10)
 }
 
 func titleColor(pane string) string {
@@ -1004,11 +1058,11 @@ func statusMarker(status string) string {
 	case "working":
 		return "\x1b[93m" + workingFrames[time.Now().UnixMilli()/80%int64(len(workingFrames))] + reset
 	case "blocked":
-		return "\x1b[91m●" + reset
+		return "\x1b[91m•" + reset
 	case "done":
-		return "\x1b[92m●" + reset
+		return "\x1b[92m•" + reset
 	default:
-		return dim + "○" + reset
+		return dim + "·" + reset
 	}
 }
 

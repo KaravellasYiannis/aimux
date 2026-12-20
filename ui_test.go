@@ -107,15 +107,18 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 		strings.Contains(wide, "Preview") {
 		t.Fatalf("expected project, branch, and preview output without a header or horizontal borders:\n%s", wide)
 	}
-	if !strings.Contains(styled, selected+"› \x1b[91m●"+reset+selected+" "+titleColor("%1")+"Blocked agent") ||
-		!strings.Contains(styled, dim+"○"+reset+" "+titleColor("%0")+"Idle agent"+reset) {
+	if !strings.Contains(styled, "\x1b[91m") ||
+		!strings.Contains(styled, bold+titleColor("%1")) ||
+		!strings.Contains(wide, "› • Blocked agent") ||
+		!strings.Contains(styled, dim+"·"+reset+" "+titleColor("%0")+"Idle agent"+reset) {
 		t.Fatalf("missing title-row markers or foreground colors on the selected row:\n%s", wide)
 	}
 	listWidth, _, _, _ := p.panelSizes()
+	selStyle := ansi.Style{}.BackgroundColor(p.selectionBg()).String()
 	for _, line := range strings.Split(styled, "\n")[3:5] {
 		list, _, _ := strings.Cut(line, dim+"│")
 		if ansi.StringWidth(list) != listWidth+1 || !strings.HasSuffix(list, " "+reset) ||
-			strings.LastIndex(list, selected) < strings.LastIndex(strings.TrimSuffix(list, reset), reset) {
+			strings.LastIndex(list, selStyle) < strings.LastIndex(strings.TrimSuffix(list, reset), reset) {
 			t.Fatalf("selection background must reach the preview border: %q", line)
 		}
 	}
@@ -350,15 +353,19 @@ func TestPickerWorkingSweep(t *testing.T) {
 	}
 	width, _, _, _ := p.panelSizes()
 	lines := strings.Split(p.View().Content, "\n")
-	selectedPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 72, G: 72, B: 71}).String()
-	workingPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 53, G: 55, B: 66}).String()
+	selStyle := ansi.Style{}.BackgroundColor(p.selectionBg()).String()
+	selectedPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 64, G: 64, B: 69}).String()
+	workingPeak := ansi.Style{}.BackgroundColor(ansi.RGBColor{R: 54, G: 54, B: 58}).String()
 	for i, peak := range []string{selectedPeak, selectedPeak, workingPeak, workingPeak} {
 		list, preview, _ := strings.Cut(lines[3+i], dim+"│")
 		if !strings.HasSuffix(list, " "+reset) || ansi.StringWidth(list) != width+1 ||
 			!strings.Contains(list, peak) || strings.Contains(preview, peak) {
 			t.Fatalf("row %d: sweep must cover the list and stop before the preview: %q", i, lines[3+i])
 		}
-		if i < 2 && !strings.HasPrefix(list, selected) {
+		if i == 0 && !strings.HasPrefix(list, bold+selStyle) {
+			t.Fatalf("row %d: sweep lost the bold selection background: %q", i, list)
+		}
+		if i == 1 && !strings.HasPrefix(list, selStyle) {
 			t.Fatalf("row %d: sweep lost the selection background: %q", i, list)
 		}
 	}
@@ -405,6 +412,43 @@ func TestPickerWorkingSweep(t *testing.T) {
 	model, _ = p.Update(inventoryMsg{agents: agents})
 	if !model.(picker).sweepAt.IsZero() {
 		t.Fatal("the sweep kept running after the last working agent stopped")
+	}
+}
+
+func TestPickerStatusGlow(t *testing.T) {
+	p := newPicker()
+	p.width = 90
+	agents := []Agent{
+		{Pane: "%0", Status: "done", Session: "app", Title: "Finished agent"},
+		{Pane: "%1", Status: "blocked", Session: "app", Title: "Blocked agent"},
+		{Pane: "%2", Status: "idle", Session: "app", Title: "Idle agent"},
+	}
+	model, _ := p.Update(popupColorsMsg{ansi.XParseColor("#282a36"), ansi.XParseColor("#f8f8f2")})
+	p = model.(picker)
+	model, _ = p.Update(inventoryMsg{agents: agents})
+	p = model.(picker)
+
+	lines := strings.Split(p.View().Content, "\n")
+	selStyle := ansi.Style{}.BackgroundColor(p.selectionBg()).String()
+
+	doneList, donePreview, _ := strings.Cut(lines[3], dim+"│")
+	if !strings.HasPrefix(doneList, bold+"\x1b[48;") || strings.Contains(donePreview, "\x1b[48;") ||
+		strings.LastIndex(doneList, selStyle) < strings.LastIndex(strings.TrimSuffix(doneList, reset), reset) {
+		t.Fatalf("selected done row must glow on the left and fade to selection background: %q", lines[3])
+	}
+	blockedList, blockedPreview, _ := strings.Cut(lines[5], dim+"│")
+	if !strings.HasPrefix(blockedList, "\x1b[48;") || !strings.Contains(blockedList, "\x1b[49m") ||
+		strings.Contains(blockedPreview, "\x1b[48;") {
+		t.Fatalf("unselected blocked row must glow on the left and fade to default background: %q", lines[5])
+	}
+	if strings.Contains(lines[7], "\x1b[48;") {
+		t.Fatalf("idle row must not be tinted: %q", lines[7])
+	}
+
+	p.background = nil
+	lines = strings.Split(p.View().Content, "\n")
+	if !strings.HasPrefix(lines[3], bold+"\x1b[48;") || strings.Contains(lines[5], "\x1b[48;") {
+		t.Fatalf("nil background should keep selected glow and skip unselected glow: done=%q blocked=%q", lines[3], lines[5])
 	}
 }
 
