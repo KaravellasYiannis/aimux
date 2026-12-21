@@ -14,8 +14,8 @@ Start `copilot --experimental` in tmux, or enable experimental features once
 with `/settings experimental on`. Copilot supplies the extension SDK; no npm
 install is needed. `AIMUX_BIN` can override the executable path.
 
-User-input and elicitation events are reported by the extension. For tool
-approvals, the [Copilot notification hook](https://docs.github.com/en/copilot/reference/hooks-reference#notification)
+The extension reports user-input, elicitation, and plan approval events. For
+tool approvals, the [Copilot notification hook](https://docs.github.com/en/copilot/reference/hooks-reference#notification)
 confirms a real prompt. The extension then queries the pending request IDs and
 removes each as Copilot resolves it. Automatic permission decisions do not
 count as `blocked`. The integration never sends an approval or logs prompts.

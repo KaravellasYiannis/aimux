@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 export function follow(session, write, onShutdown) {
   let phase = "idle";
   let published, closed;
@@ -25,9 +27,10 @@ export function follow(session, write, onShutdown) {
       readAgain = true;
       return;
     }
+    let retries = 2;
+    completedDuringRead = new Set();
     do {
       readAgain = false;
-      completedDuringRead = new Set();
       try {
         // The CLI's notification confirms a real dialog but contains no request ID.
         const { items } = await session.rpc.permissions.pendingRequests();
@@ -36,7 +39,13 @@ export function follow(session, write, onShutdown) {
             .filter(id => id && !completedDuringRead.has(id)));
           publish();
         }
-      } catch {}
+      } catch {
+        if (!closed && retries > 0) {
+          retries--;
+          await delay(50);
+          readAgain = true;
+        }
+      }
     } while (!closed && readAgain);
     completedDuringRead = undefined;
   }
@@ -66,13 +75,13 @@ export function follow(session, write, onShutdown) {
         break;
       case "user_input.requested":
       case "elicitation.requested":
+      case "exit_plan_mode.requested":
         if (id) questions.add(`${type}:${id}`);
         break;
       case "user_input.completed":
-        questions.delete(`user_input.requested:${id}`);
-        break;
       case "elicitation.completed":
-        questions.delete(`elicitation.requested:${id}`);
+      case "exit_plan_mode.completed":
+        questions.delete(`${type.replace(".completed", ".requested")}:${id}`);
         break;
       default:
         return;

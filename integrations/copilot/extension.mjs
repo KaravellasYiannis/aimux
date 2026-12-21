@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { follow } from "./state.mjs";
@@ -12,7 +11,8 @@ const inPane = Boolean(TMUX && /^%\d+$/.test(TMUX_PANE ?? ""));
 
 function socketPath(sessionId) {
   const uid = process.getuid();
-  const dir = join(tmpdir(), `aimux-copilot-${uid}`);
+  // Copilot command hooks can receive a different TMPDIR than the extension.
+  const dir = join("/tmp", `aimux-copilot-${uid}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077)) return;
