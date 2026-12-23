@@ -102,10 +102,11 @@ func TestPickerProjectLayoutAndAttentionFilter(t *testing.T) {
 		!strings.HasPrefix(styled, selectedTab+" All 3 "+reset) {
 		t.Fatalf("expected tabs followed by a divider:\n%s", wide)
 	}
-	if !strings.Contains(wide, "~/app  2") || !strings.Contains(wide, "blocked · main") ||
+	if !strings.Contains(wide, "~/app  2") || !strings.Contains(wide, "    main +0/-0") ||
+		strings.Contains(wide, "blocked ·") || strings.Contains(wide, "    idle") ||
 		!strings.Contains(lines[0], "│Agent output") || strings.ContainsAny(wide, "┌┐└┘") ||
 		strings.Contains(wide, "Preview") {
-		t.Fatalf("expected project, branch, and preview output without a header or horizontal borders:\n%s", wide)
+		t.Fatalf("expected project, branch, and preview output without status text, header, or horizontal borders:\n%s", wide)
 	}
 	if !strings.Contains(styled, "\x1b[91m") ||
 		!strings.Contains(styled, bold+titleColor("%1")) ||
@@ -301,11 +302,12 @@ func TestPickerClickSelectsVisibleAgent(t *testing.T) {
 	p := newPicker()
 	p.height = 8
 	p.inventory = []Agent{
-		{Pane: "%0", Status: "idle", Session: "app", Title: "First"},
-		{Pane: "%1", Status: "idle", Session: "app", Title: "Second"},
-		{Pane: "%2", Status: "idle", Session: "app", Title: "Third"},
-		{Pane: "%3", Status: "idle", Session: "app", Title: "Fourth"},
+		{Pane: "%0", Status: "idle", Path: "/app", Title: "First"},
+		{Pane: "%1", Status: "idle", Path: "/app", Title: "Second"},
+		{Pane: "%2", Status: "idle", Path: "/app", Title: "Third"},
+		{Pane: "%3", Status: "idle", Path: "/app", Title: "Fourth"},
 	}
+	p.gitLookups["/app"] = &GitInfo{root: "/app", branch: "main"}
 	p.setAgents()
 	click := func(x, y int) tea.MouseClickMsg {
 		return tea.MouseClickMsg(tea.Mouse{X: x, Y: y, Button: tea.MouseLeft})
@@ -335,10 +337,11 @@ func TestPickerWorkingSweep(t *testing.T) {
 	p := newPicker()
 	p.width = 90
 	agents := []Agent{
-		{Pane: "%0", Status: "working", Session: "app", Title: "界👩‍💻 selected"},
-		{Pane: "%1", Status: "working", Session: "app", Title: "Other working agent"},
-		{Pane: "%2", Status: "idle", Session: "app", Title: "Idle agent"},
+		{Pane: "%0", Status: "working", Path: "/app", Title: "界👩‍💻 selected"},
+		{Pane: "%1", Status: "working", Path: "/app", Title: "Other working agent"},
+		{Pane: "%2", Status: "idle", Path: "/app", Title: "Idle agent"},
 	}
+	p.gitLookups["/app"] = &GitInfo{root: "/app", branch: "main"}
 	model, _ := p.Update(popupColorsMsg{ansi.XParseColor("#282a36"), ansi.XParseColor("#f8f8f2")})
 	p = model.(picker)
 	model, _ = p.Update(inventoryMsg{agents: agents})
@@ -436,19 +439,31 @@ func TestPickerStatusGlow(t *testing.T) {
 		strings.LastIndex(doneList, selStyle) < strings.LastIndex(strings.TrimSuffix(doneList, reset), reset) {
 		t.Fatalf("selected done row must glow on the left and fade to selection background: %q", lines[3])
 	}
-	blockedList, blockedPreview, _ := strings.Cut(lines[5], dim+"│")
+	blockedList, blockedPreview, _ := strings.Cut(lines[4], dim+"│")
 	if !strings.HasPrefix(blockedList, "\x1b[48;") || !strings.Contains(blockedList, "\x1b[49m") ||
 		strings.Contains(blockedPreview, "\x1b[48;") {
-		t.Fatalf("unselected blocked row must glow on the left and fade to default background: %q", lines[5])
+		t.Fatalf("unselected blocked row must glow on the left and fade to default background: %q", lines[4])
 	}
-	if strings.Contains(lines[7], "\x1b[48;") {
-		t.Fatalf("idle row must not be tinted: %q", lines[7])
+	if strings.Contains(lines[5], "\x1b[48;") {
+		t.Fatalf("idle row must not be tinted: %q", lines[5])
 	}
 
 	p.background = nil
 	lines = strings.Split(p.View().Content, "\n")
-	if !strings.HasPrefix(lines[3], bold+"\x1b[48;") || strings.Contains(lines[5], "\x1b[48;") {
-		t.Fatalf("nil background should keep selected glow and skip unselected glow: done=%q blocked=%q", lines[3], lines[5])
+	if !strings.HasPrefix(lines[3], bold+"\x1b[48;") || strings.Contains(lines[4], "\x1b[48;") {
+		t.Fatalf("nil background should keep selected glow and skip unselected glow: done=%q blocked=%q", lines[3], lines[4])
+	}
+
+	base := ansi.XParseColor("#282a36")
+	for _, width := range []int{0, 1, 2, 5, 10, 40} {
+		line := fit("• Blocked agent", width)
+		out := glowRow(line, width, base, glowColors["blocked"], false)
+		if ansi.StringWidth(out) != width {
+			t.Fatalf("width %d: glowRow changed visible width to %d", width, ansi.StringWidth(out))
+		}
+		if width >= 2 && !strings.Contains(out, "\x1b[49m") {
+			t.Fatalf("width %d: unselected glowRow should fade back to default background: %q", width, out)
+		}
 	}
 }
 

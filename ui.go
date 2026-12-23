@@ -48,7 +48,7 @@ var (
 	selectedTab        = ansi.Style{}.Bold().ForegroundColor(ansi.Black).BackgroundColor(ansi.RGBColor{R: 93, G: 149, B: 230}).String()
 	searchPrompt       = ansi.Style{}.Bold().ForegroundColor(ansi.Cyan).String()
 	titleColors        = [...]ansi.RGBColor{
-		{R: 223, G: 216, B: 165},
+		{R: 173, G: 214, B: 196},
 		{R: 217, G: 185, B: 206},
 		{R: 193, G: 188, B: 220},
 		{R: 173, G: 209, B: 213},
@@ -860,14 +860,12 @@ func (p picker) agentList(width, height int) []agentListRow {
 				titleStyle = bold + titleStyle
 			}
 			titleRow := statusMarker(agent.Status) + " " + titleStyle + title + reset
-			details := "    " + dim + agent.Status + reset
-			if info := p.gitLookups[agent.Path]; info != nil && info.branch != "" {
-				details += fmt.Sprintf("%s · %s%s %s+%d%s/%s-%d%s", dim, pickerText(info.branch), reset, green, info.added, reset, red, info.removed, reset)
-			}
 			row := agentListRow{text: prefix + titleRow, pane: agent.Pane, status: agent.Status, selected: i == p.cursor}
 			rows = append(rows, row)
-			row.text = details
-			rows = append(rows, row)
+			if info := p.gitLookups[agent.Path]; info != nil && info.branch != "" {
+				row.text = fmt.Sprintf("    %s%s%s %s+%d%s/%s-%d%s", dim, pickerText(info.branch), reset, green, info.added, reset, red, info.removed, reset)
+				rows = append(rows, row)
+			}
 		}
 		first = end
 	}
@@ -904,26 +902,26 @@ func sweepRow(line string, width int, at time.Time, base color.Color, accent ans
 	radius := max(1, float64(width)/2)
 	progress := float64(at.UnixMilli()%2800) / 2800
 	center := progress*(float64(width)+2*radius) - radius
-	return tintRow(line, base, accent, isSelected, func(pos float64) float64 {
+	return tintRow(line, base, accent, isSelected, 0.45, func(pos float64) float64 {
 		distance := pos - center
 		return smootherstep(max(0, 1-max(distance, -distance)/radius))
 	})
 }
 
 func glowRow(line string, width int, base color.Color, accent ansi.RGBColor, isSelected bool) string {
-	const maxTail = 12
-	tail := float64(min(maxTail, max(1, width-3)))
-	return tintRow(line, base, accent, isSelected, func(pos float64) float64 {
-		if t := 1 - max(0.0, pos-2)/tail; t > 0 {
+	const rightMargin = 4
+	lead := min(3, max(0, width-2))
+	tail := float64(max(1, width-lead-rightMargin))
+	return tintRow(line, base, accent, isSelected, 0.85, func(pos float64) float64 {
+		if t := 1 - max(0.0, pos-float64(lead))/tail; t > 0 {
 			return smootherstep(min(1.0, t))
 		}
 		return 0
 	})
 }
 
-func tintRow(line string, base color.Color, accent ansi.RGBColor, isSelected bool, intensityAt func(pos float64) float64) string {
+func tintRow(line string, base color.Color, accent ansi.RGBColor, isSelected bool, strength float64, intensityAt func(pos float64) float64) string {
 	const glowOpacity = 0.16
-	strength := 0.45
 	if isSelected {
 		strength *= 0.7
 	}
