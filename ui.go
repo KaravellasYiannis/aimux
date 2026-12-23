@@ -95,7 +95,6 @@ type inventoryMsg struct {
 
 type selectAgentMsg string
 type sweepTick time.Time
-type popupColorsMsg struct{ background, foreground color.Color }
 
 type (
 	inventoryTick struct{}
@@ -138,37 +137,7 @@ func newPicker() picker {
 }
 
 func (p picker) Init() tea.Cmd {
-	if os.Getenv("AIMUX_CLIENT") != "" {
-		return tea.Batch(loadInventoryCmd, loadPopupColors)
-	}
 	return tea.Batch(loadInventoryCmd, tea.RequestBackgroundColor, tea.RequestForegroundColor)
-}
-
-func loadPopupColors() tea.Msg {
-	client := os.Getenv("AIMUX_CLIENT")
-	// shortcut: tmux 3.8 popups do not answer color queries; use pane colors for default popup colors.
-	out, err := tmuxExec("display-message", "-c", client, "-p", "#{E:popup-style}|#{pane_bg}|#{pane_fg}")
-	if err != nil {
-		return nil
-	}
-	parts := strings.SplitN(strings.TrimSpace(string(out)), "|", 3)
-	if len(parts) != 3 {
-		return nil
-	}
-	background, foreground := parts[1], parts[2]
-	for style := range strings.SplitSeq(parts[0], ",") {
-		key, value, _ := strings.Cut(strings.TrimSpace(style), "=")
-		if value == "default" {
-			continue
-		}
-		switch key {
-		case "bg":
-			background = value
-		case "fg":
-			foreground = value
-		}
-	}
-	return popupColorsMsg{ansi.XParseColor(background), ansi.XParseColor(foreground)}
 }
 
 func loadInventoryCmd() tea.Msg {
@@ -201,11 +170,7 @@ func gitCmd(path string) tea.Cmd {
 
 func switchPaneCmd(pane string) tea.Cmd {
 	return func() tea.Msg {
-		args := []string{"switch-client", "-t", pane}
-		if client := os.Getenv("AIMUX_CLIENT"); client != "" {
-			args = append(args, "-c", client)
-		}
-		_, err := tmuxExec(args...)
+		_, err := tmuxExec("switch-client", "-t", pane)
 		if err == nil {
 			err = acknowledge(pane)
 		}
@@ -254,7 +219,7 @@ func (p picker) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	p, cmd := p.update(message)
 	layoutChanged := hadError != (p.err != nil)
 	switch msg := message.(type) {
-	case tea.WindowSizeMsg, tea.KeyPressMsg, selectAgentMsg, inventoryMsg, gitMsg, tea.BackgroundColorMsg, popupColorsMsg:
+	case tea.WindowSizeMsg, tea.KeyPressMsg, selectAgentMsg, inventoryMsg, gitMsg, tea.BackgroundColorMsg:
 		layoutChanged = true
 	case sweepTick:
 		p.sweepPending = false
@@ -287,13 +252,6 @@ func (p picker) update(message tea.Msg) (picker, tea.Cmd) {
 		p.background = msg.Color
 	case tea.ForegroundColorMsg:
 		p.foreground = msg.Color
-	case popupColorsMsg:
-		if msg.background != nil {
-			p.background = msg.background
-		}
-		if msg.foreground != nil {
-			p.foreground = msg.foreground
-		}
 	case tea.KeyPressMsg:
 		return p.updateKey(msg)
 	case selectAgentMsg:

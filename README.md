@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/eade6746-179e-4316-8fb3-f2d6bb2aa324
 
 Running multiple coding agents across tmux sessions quickly turns into tab-hunting to see which agent finished, which one is still working, and which one is blocked waiting for approval.
 
-aimux brings every agent into one fast tmux popup and keeps your status bar in sync:
+aimux brings every agent into one fast tmux dashboard and keeps your status bar in sync:
 
 - **Project-grouped picker & live preview** — Lists agents across all tmux sessions grouped by Git repository, showing live status, animated working-row shimmer, current branch, and `+added/-removed` diff stats alongside a live pane preview.
 - **Unblock without leaving the picker** — Press `i` to forward keys directly into the previewed pane and approve permissions or answer prompts live without switching windows.
@@ -86,7 +86,7 @@ Make sure `~/.local/bin` is on the `PATH` used by your agents.
 Add the core binding and focus/exit hooks to `~/.tmux.conf` (or `~/.config/tmux/tmux.conf`):
 
 ```tmux
-bind -N "Show agent dashboard" a run-shell -C 'display-popup -E -c "#{client_name}" -w 75% -h 70% -x C -y C -e "AIMUX_CLIENT=#{client_name}" "\"\$HOME/.local/bin/aimux\" pick"'
+bind -N "Show agent dashboard" a new-window -n aimux '"$HOME/.local/bin/aimux" pick'
 
 set -g focus-events on
 set-hook -g 'pane-focus-in[82]' 'run-shell -b "\"$HOME/.local/bin/aimux\" acknowledge \"#{hook_pane}\""'

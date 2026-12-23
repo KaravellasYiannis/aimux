@@ -342,7 +342,9 @@ func TestPickerWorkingSweep(t *testing.T) {
 		{Pane: "%2", Status: "idle", Path: "/app", Title: "Idle agent"},
 	}
 	p.gitLookups["/app"] = &GitInfo{root: "/app", branch: "main"}
-	model, _ := p.Update(popupColorsMsg{ansi.XParseColor("#282a36"), ansi.XParseColor("#f8f8f2")})
+	model, _ := p.Update(tea.BackgroundColorMsg{Color: ansi.XParseColor("#282a36")})
+	p = model.(picker)
+	model, _ = p.Update(tea.ForegroundColorMsg{Color: ansi.XParseColor("#f8f8f2")})
 	p = model.(picker)
 	model, _ = p.Update(inventoryMsg{agents: agents})
 	p = model.(picker)
@@ -426,7 +428,9 @@ func TestPickerStatusGlow(t *testing.T) {
 		{Pane: "%1", Status: "blocked", Session: "app", Title: "Blocked agent"},
 		{Pane: "%2", Status: "idle", Session: "app", Title: "Idle agent"},
 	}
-	model, _ := p.Update(popupColorsMsg{ansi.XParseColor("#282a36"), ansi.XParseColor("#f8f8f2")})
+	model, _ := p.Update(tea.BackgroundColorMsg{Color: ansi.XParseColor("#282a36")})
+	p = model.(picker)
+	model, _ = p.Update(tea.ForegroundColorMsg{Color: ansi.XParseColor("#f8f8f2")})
 	p = model.(picker)
 	model, _ = p.Update(inventoryMsg{agents: agents})
 	p = model.(picker)
